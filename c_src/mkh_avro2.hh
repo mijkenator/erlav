@@ -368,7 +368,18 @@ encode_field_or_default(SchemaItem* it,
                 "Rec:" + rec_name + " field:" + it->obj_name, encodeCode);
         }
     } else if (it->is_nullable == 1) {
-        ret->push_back(0);
+        // A missing nullable field is null, at whatever index the schema gave
+        // it (#69): zigzag(null_index) = null_index * 2, one byte for any
+        // union with fewer than 64 members. It was a literal 0, correct only
+        // when null is the first member -- the common case, kept as a plain
+        // push_back with no arithmetic. Larger unions take the general path.
+        if (it->null_index < 64) {
+            ret->push_back(static_cast<uint8_t>(it->null_index << 1));
+        } else {
+            std::array<uint8_t, 5> output;
+            const size_t len = encodeInt32(it->null_index, output);
+            ret->insert(ret->end(), output.data(), output.data() + len);
+        }
     } else if (it->obj_type == 2) {
         ret->push_back(0);
     }
@@ -663,26 +674,62 @@ encodearray(SchemaItem* si,
     return 8;
 }
 
+// True when `val` is the atom `undefined`, erlav's spelling of Avro null.
+// Atoms are immediate terms with the same value in every environment, so the
+// atom is made once and compared by value (the decoder's atom_undefined does
+// the same); enif_get_atom would copy the atom's text on every call, and this
+// runs for every nullable union field of every record.
+static inline bool
+is_undefined_atom(ErlNifEnv* env, const ERL_NIF_TERM* val) {
+    static const ERL_NIF_TERM undefined_atom = enif_make_atom(env, "undefined");
+    return *val == undefined_atom;
+}
+
+// Writes a union branch index. zigzag(i) = 2i is one byte below 64, which is
+// every real union; the general encoder is only for the pathological rest.
+static inline void
+write_union_index(ErlNifEnv* env, int index, std::vector<uint8_t>* ret) {
+    if (index >= 0 && index < 64) {
+        ret->push_back(static_cast<uint8_t>(index << 1));
+    } else {
+        encode_int(env, index, ret);
+    }
+}
+
 int
 encodeunion(SchemaItem* si,
             ErlNifEnv* env,
             ERL_NIF_TERM* val,
             std::vector<uint8_t>* ret) {
-    std::array<uint8_t, 5> output;
-    // assume null in union always first item
+    // The wire index of each member is its position in the schema's member
+    // list, null included (#69): see SchemaItem::union_wire_index. It used to
+    // be childItems index + is_nullable, i.e. "null is always first".
     if (si->childItems.size() == 1) {
-        ret->push_back(1 + si->is_nullable);
+        // One non-null member (and maybe a null).
+        if (si->is_nullable == 1 && is_undefined_atom(env, val)) {
+            // `undefined` is Avro null. This used to fall into encodevalue
+            // below and fail with the member's type-mismatch code, so a
+            // ["null", T] or [T, "null"] union could only be given null by
+            // leaving the key out (#69). Only the atom `undefined` takes this
+            // path: any other value that does not fit still reports its error
+            // instead of being silently turned into null.
+            write_union_index(env, si->null_index, ret);
+            return 0;
+        }
+        // Zigzag-encoded like every other index; the raw
+        // `push_back(1 + is_nullable)` this replaces only happened to equal
+        // the zigzag form for the nullable case.
+        write_union_index(env, si->union_wire_index(0), ret);
         return encodevalue(si->childItems[0], env, val, ret);
     } else {
         ret->push_back(0); // reserve first for type index
         auto union_index = ret->size() - 1;
-        for (auto iter = si->childItems.begin(); iter != si->childItems.end();
-             ++iter) {
-            int index = std::distance(si->childItems.begin(), iter);
+        for (size_t i = 0; i < si->childItems.size(); i++) {
             auto saved_size = ret->size();
-            auto ret_code = encodevalue(*iter, env, val, ret);
+            auto ret_code = encodevalue(si->childItems[i], env, val, ret);
             if (ret_code == 0) {
-                encodeInt32(index + si->is_nullable, output);
+                std::array<uint8_t, 5> output;
+                encodeInt32(si->union_wire_index(i), output);
                 ret->at(union_index) = output[0];
                 return ret_code;
             }
@@ -690,6 +737,10 @@ encodeunion(SchemaItem* si,
             ret->resize(saved_size);
         }
         if (si->is_nullable == 1) {
+            // No member took the value: the null branch, at its own index.
+            std::array<uint8_t, 5> output;
+            encodeInt32(si->null_index, output);
+            ret->at(union_index) = output[0];
             return 0;
         }
         return 7;

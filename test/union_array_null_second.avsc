@@ -1,0 +1,1 @@
+{"type":"record","name":"UnionArr","namespace":"erlav.test","fields":[{"name":"xs","type":{"type":"array","items":["long","null"]}},{"name":"z","type":"int"}]}

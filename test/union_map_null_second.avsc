@@ -1,0 +1,1 @@
+{"type":"record","name":"UnionMap","namespace":"erlav.test","fields":[{"name":"m","type":{"type":"map","values":["long","null"]}},{"name":"z","type":"int"}]}
