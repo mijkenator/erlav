@@ -74,7 +74,18 @@ struct SchemaItem {
     bool values_are_union = false;
     std::string obj_name;
     std::vector<SchemaItem*> childItems;
+    // Names the scalar (or "fixed") type of an array/map/union-member item, or
+    // "complex" when the item's type is described by childItems instead.
+    // Do NOT compare this to "complex" to find out which: a user type may be
+    // named "complex" (or any unresolved bare name may), and then the two are
+    // indistinguishable -- that collision crashed the VM (#71). Use
+    // has_child_items.
     std::string obj_field = "complex";
+    // True when the item type is described by childItems (a record, array, map,
+    // enum, fixed or union member), false when it is the scalar named by
+    // obj_field. Set wherever obj_field is set to the "complex" marker, so a
+    // type that is literally named "complex" never reads as one.
+    bool has_child_items = true;
     NameIndexMap array_multi_type;
     std::map<int, std::string> array_multi_type_reverse;
     // For non-scalar union members (array/map/record/enum), maps the
@@ -157,7 +168,7 @@ struct SchemaItem {
                 min_wire_size = 0;
         }
         if (obj_type == 2) {
-            if (obj_field != "complex") {
+            if (!has_child_items) {
                 min_item_wire_size = scalar_min_wire_size(scalar_type);
             } else if (array_type == 1) {
                 min_item_wire_size = 1; // union item: the branch index
@@ -170,7 +181,7 @@ struct SchemaItem {
             size_t value;
             if (values_are_union) {
                 value = 1;
-            } else if (obj_field != "complex") {
+            } else if (!has_child_items) {
                 value = scalar_min_wire_size(scalar_type);
             } else if (!childItems.empty()) {
                 value = childItems[0]->min_wire_size;
@@ -354,6 +365,7 @@ struct SchemaItem {
                     is_nullable = 1;
                 } else if (it.is_string()) {
                     obj_field = it;
+                    has_child_items = false;
                     // Keep scalar_type in lockstep with obj_field so callers
                     // can trust si->scalar_type directly instead of calling
                     // get_scalar_type(si->obj_field) (a linear scan) every
@@ -380,9 +392,14 @@ struct SchemaItem {
         obj_name = name;
         obj_type = ot;
         if (jtypes.is_string()) {
-            // scalar types
+            // scalar types -- or a bare type name that was never resolved to a
+            // definition (a self-reference past the first level, an unknown
+            // name). Either way the item is named, not described by
+            // childItems, even if the name is the marker string "complex"
+            // (#71): has_child_items says which.
             set_undefined_obj_type(0);
             obj_field = jtypes;
+            has_child_items = false;
             array_type = 0;
             scalar_type = get_scalar_type(jtypes);
         } else if ((2 == ot) && (jtypes.is_array())) {
@@ -390,12 +407,14 @@ struct SchemaItem {
             array_type = 1;
             set_undefined_obj_type(0);
             obj_field = "complex";
+            has_child_items = true;
             set_array_multi_types(jtypes);
             scalar_type = -1;
         } else if ((5 == ot) && (jtypes.is_array())) { // enum
             set_array_multi_types(
                 jtypes); // enum use array_multi_type to store possible values
             obj_field = "complex";
+            has_child_items = true;
             scalar_type = -1;
         } else {
             array_type = 0;
@@ -405,9 +424,10 @@ struct SchemaItem {
     SchemaItem(std::string name, json jtypes) {
         obj_name = name;
         if (jtypes.is_string()) {
-            // scalar types
+            // scalar types (and the bare names "map"/"array"/"record")
             set_undefined_obj_type(0);
             obj_field = jtypes;
+            has_child_items = false;
             if ("map" == jtypes) {
                 obj_type = 4;
             } else if ("array" == jtypes) {
@@ -434,6 +454,7 @@ struct SchemaItem {
         obj_type = 6;
         fixed_size = size;
         obj_field = "fixed";
+        has_child_items = false;
         scalar_type = -1;
     }
 };

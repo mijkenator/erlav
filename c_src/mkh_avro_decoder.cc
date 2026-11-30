@@ -306,8 +306,8 @@ ERL_NIF_TERM decode_map(ErlNifEnv* env, SchemaItem * si, uint8_t*& it, const Dec
         // si->is_nullable/si->childItems directly, which read_internal_types
         // populated on this very SchemaItem the same way it would for a
         // nullable/union record field). Checked before obj_field, since
-        // values_are_union can be true alongside either obj_field ==
-        // "complex" (a non-null complex union member) or a scalar
+        // values_are_union can be true alongside either has_child_items (a
+        // non-null complex union member) or a scalar
         // obj_field (the union's non-null scalar member) -- neither of the
         // two branches below knows to read the discriminator byte, and
         // misreading it as the start of the next value corrupts the
@@ -321,7 +321,7 @@ ERL_NIF_TERM decode_map(ErlNifEnv* env, SchemaItem * si, uint8_t*& it, const Dec
                 entries.add(k, decode_union(env, si, it, ctx));
             }
         }
-    } else if (si->obj_field != "complex") { // map of scalars
+    } else if (!si->has_child_items) { // map of scalars
         for (;;) {
             int64_t mapLen = decode_block_count(it, ctx.end, si->min_item_wire_size);
             if (mapLen == 0) break;
@@ -384,7 +384,7 @@ ERL_NIF_TERM decode_array(ErlNifEnv* env, SchemaItem * si, uint8_t*& it, const D
     // long and returns the (positive) item count for that block. A count of
     // 0 ends the array -- this also covers the empty-array case (first
     // block read is 0) without any separate "was there a terminator" check.
-    if (si->obj_field != "complex") {
+    if (!si->has_child_items) {
         auto st = get_scalar_type(si->obj_field);
         //std::cout << "simple array: type --> " << st << " \r\n";
         for (;;) {
@@ -396,7 +396,7 @@ ERL_NIF_TERM decode_array(ErlNifEnv* env, SchemaItem * si, uint8_t*& it, const D
         }
         return enif_make_list_from_array(env, decoded_list.data(), decoded_list.size());
 
-    } else if ((si->obj_field == "complex") && si->array_type == 1) {
+    } else if (si->has_child_items && si->array_type == 1) {
         //std::cout << "complex ARRAY \r\n";
         for (;;) {
             int64_t arrayLen = decode_block_count(it, ctx.end, si->min_item_wire_size);
@@ -452,16 +452,16 @@ ERL_NIF_TERM decode_array(ErlNifEnv* env, SchemaItem * si, uint8_t*& it, const D
 
         // obj_type == 2 (array) must be checked explicitly here, not just
         // "does this child look scalar-shaped" (scalar_type > 0 &&
-        // obj_field != "complex") -- a map-of-scalars or fixed SchemaItem
+        // !has_child_items) -- a map-of-scalars or fixed SchemaItem
         // also has a scalar-looking scalar_type/obj_field (a map's own
         // scalar_type/obj_field describe its *values*, per decode_map's
-        // "obj_field != complex" convention), so array<map<string>> used
+        // "!has_child_items" convention), so array<map<string>> used
         // to satisfy this condition and get routed into decode_array on a
         // map schema -- an immediate cursor desync that crashed the VM via
         // a garbage length handed to enif_make_new_binary. See #44.
         if((child_len == 1) && (si->childItems[0]->obj_type == 2) &&
            (si->childItems[0]->scalar_type > 0) &&
-           (si->childItems[0]->obj_field != "complex")){
+           (!si->childItems[0]->has_child_items)){
             // array of simple arrays
             for (;;) {
                 int64_t arrayLen = decode_block_count(it, ctx.end, si->min_item_wire_size);
@@ -502,16 +502,20 @@ ERL_NIF_TERM decode_array(ErlNifEnv* env, SchemaItem * si, uint8_t*& it, const D
             // how to decode the items. This used to fall through to
             // `return undefined` without consuming any input, which both
             // reported a value that was never decoded and desynced every
-            // field after the array (#41). The only schema that gets here
-            // today is an array whose item type is the bare name "complex"
-            // -- e.g. a record named "complex" referring to itself, since a
-            // self-reference is left as a bare name and "complex" is also the
-            // sentinel obj_field value for "has child schema items".
+            // field after the array (#41). It was reached by an array whose
+            // item type was the bare name "complex" (a record of that name
+            // referring to itself), because "complex" was also the marker for
+            // "described by childItems"; that marker is now SchemaItem::
+            // has_child_items (#71), so such an array takes the scalar branch
+            // above like any other unresolved name. I found no schema that
+            // reaches this branch any more, but it stays as the guard: an
+            // item type nothing here can decode must be an error, never a
+            // silent `undefined`.
             throw mkh_avro::AvroException(
                 "Array decode: unsupported item type (" +
                     std::to_string(child_len) +
                     " child schema items; a recursive or unresolved type "
-                    "reference named 'complex'?)",
+                    "reference?)",
                 UNSUPPORTED_ITEMS_CODE);
         }
     }
@@ -870,7 +874,7 @@ static void skip_map(SchemaItem* si, uint8_t*& it, const DecodeCtx& ctx) {
             skip_string(it, ctx); // key
             skip_union(si, it, ctx);
         });
-    } else if (si->obj_field != "complex") {
+    } else if (!si->has_child_items) {
         skip_blocks(it, ctx, si->min_item_wire_size, [&] {
             skip_string(it, ctx);
             skip_scalar(si->scalar_type, it, ctx);
@@ -884,7 +888,7 @@ static void skip_map(SchemaItem* si, uint8_t*& it, const DecodeCtx& ctx) {
 }
 
 static void skip_array(SchemaItem* si, uint8_t*& it, const DecodeCtx& ctx) {
-    if (si->obj_field != "complex") {
+    if (!si->has_child_items) {
         const int st = get_scalar_type(si->obj_field);
         skip_blocks(it, ctx, si->min_item_wire_size, [&] { skip_scalar(st, it, ctx); });
     } else if (si->array_type == 1) {
