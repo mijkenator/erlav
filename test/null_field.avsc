@@ -1,0 +1,7 @@
+{"type": "record", "name": "NullFieldTest", "namespace": "erlav.test",
+  "fields": [
+      {"name": "before", "type": "int"},
+      {"name": "nullField", "type": "null"},
+      {"name": "after", "type": "int"}
+  ]
+}

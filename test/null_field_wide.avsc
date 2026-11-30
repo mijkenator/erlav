@@ -1,0 +1,9 @@
+{"type": "record", "name": "NullFieldWide", "namespace": "erlav.test",
+  "fields": [
+      {"name": "a", "type": "int"},
+      {"name": "b", "type": "string"},
+      {"name": "nullField", "type": "null"},
+      {"name": "c", "type": ["null", "long"]},
+      {"name": "d", "type": "int"}
+  ]
+}
