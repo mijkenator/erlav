@@ -55,6 +55,12 @@ struct SchemaItem {
     int scalar_type = -1;
     int obj_simple_type = 0;
     int is_nullable = 0;
+    // Position of "null" in the union's member list as written in the schema
+    // (-1: the union has no null member). "null" is not kept in childItems,
+    // so the wire index of a member is its childItems index, plus one if it
+    // sits at or after the null (#69). Encoder and decoder both go through
+    // union_wire_index() / the same mapping in select_union_branch.
+    int null_index = -1;
     // Declared size in bytes for obj_type == 6 (Avro "fixed") -- fixed
     // values have no wire-encoded length prefix (unlike bytes/string),
     // so decode/encode must read/write exactly this many bytes, taken
@@ -349,9 +355,11 @@ struct SchemaItem {
         std::vector<SchemaItem*> retv;
         SchemaItem* intsi;
         if (utypes.is_array()) {
+            int member_position = 0; // index in the schema's member list, null included
             for (auto it : utypes) {
                 if (it.is_string() && "null" == it) {
                     is_nullable = 1;
+                    null_index = member_position;
                 } else if (it.is_string()) {
                     obj_field = it;
                     // Keep scalar_type in lockstep with obj_field so callers
@@ -367,6 +375,7 @@ struct SchemaItem {
                 } else {
                     throw std::runtime_error("Not implemented 5");
                 }
+                member_position++;
             }
         } else if (utypes.is_object()) {
             retv.push_back(read_object_type(utypes));
@@ -374,6 +383,25 @@ struct SchemaItem {
             throw std::runtime_error("Not implemented 7");
         }
         return retv;
+    }
+
+    // Wire index of the union member childItems[child], i.e. its position in
+    // the schema's member list. "null" is not stored in childItems, so every
+    // member at or after the null's position is one further along (#69).
+    int union_wire_index(size_t child) const {
+        return static_cast<int>(child) +
+               ((null_index >= 0 && static_cast<int>(child) >= null_index) ? 1 : 0);
+    }
+
+    // Inverse of union_wire_index() for a non-null wire index: the childItems
+    // index it selects. The caller has already dealt with the null index.
+    size_t union_child_index(uint32_t wire) const {
+        return (null_index >= 0 && static_cast<int>(wire) > null_index) ? wire - 1 : wire;
+    }
+
+    // Number of members as the wire sees them: the non-null ones plus null.
+    size_t union_member_count() const {
+        return childItems.size() + (is_nullable ? 1 : 0);
     }
 
     SchemaItem(std::string name, json jtypes, int ot) {

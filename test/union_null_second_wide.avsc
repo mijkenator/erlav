@@ -1,0 +1,1 @@
+{"type":"record","name":"UnionWide","namespace":"erlav.test","fields":[{"name":"a","type":"int"},{"name":"b","type":"string"},{"name":"u","type":["long","null"]},{"name":"d","type":"int"},{"name":"e","type":"int"}]}
