@@ -90,6 +90,22 @@ encode(ErlNifEnv* env, SchemaItem* si, const ERL_NIF_TERM* input) {
     return binary;
 }
 
+// A record field declared with the bare type "null" (not as a union member).
+// Avro's null has exactly one value and no bytes on the wire; erlav spells it
+// `undefined`, which is also what a nullable union decodes to. Anything else
+// is a type mismatch and keeps returning 1, the code this case always
+// returned (it fell out of encodescalar's switch), so only the one legal
+// value changes behaviour (#45).
+static inline int
+encode_null_field(ErlNifEnv* env, ERL_NIF_TERM* val) {
+    char atom[16];
+    if (enif_get_atom(env, *val, atom, sizeof(atom), ERL_NIF_LATIN1) &&
+        std::strcmp(atom, "undefined") == 0) {
+        return 0;
+    }
+    return 1;
+}
+
 int
 encodevalue(SchemaItem* si,
             ErlNifEnv* env,
@@ -97,6 +113,12 @@ encodevalue(SchemaItem* si,
             std::vector<uint8_t>* ret) {
     switch (si->obj_type) {
         case 0:
+            // "null" is not in the scalars table, so a bare-null field has
+            // scalar_type == -1 and obj_field == "null". The scalar_type test
+            // comes first so the string compare never runs for real scalars.
+            if (si->scalar_type < 0 && si->obj_field == "null") {
+                return encode_null_field(env, val);
+            }
             return encodescalar(si->scalar_type, env, val, ret);
         case 1:
             return encodeunion(si, env, val, ret);
