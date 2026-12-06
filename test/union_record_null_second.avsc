@@ -1,0 +1,1 @@
+{"type":"record","name":"UnionRec","namespace":"erlav.test","fields":[{"name":"r","type":[{"type":"record","name":"Inner","fields":[{"name":"x","type":"long"}]},"null"]},{"name":"z","type":"int"}]}

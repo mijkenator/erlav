@@ -287,18 +287,21 @@ m13_erlavro_interop_test() ->
     Re1 = erlav_nif:erlav_decode_fast(SchemaId, ErlavroEncoded),
     ?assertEqual(#{<<"mapField">> => #{<<"k1">> => [1,2,3]}}, Re1).
 
-% An explicit null/undefined value for a map-of-nullable-union entry
-% currently fails to encode -- the same pre-existing "nullable field
-% explicit undefined" limitation that affects every nullable type in
-% this codebase (record fields included), not something #32's fix
-% introduced or is meant to address. Documented here (same convention as
-% correctness_test.erl's decode_paths_string_test) so a future change to
-% that general limitation is a deliberate, visible test update rather
-% than a silent behavior change for this specific shape.
-m14_explicit_null_value_currently_rejected_test() ->
+% An explicit null/undefined value for a map-of-nullable-union entry. This
+% used to fail to encode -- the "nullable field explicit undefined"
+% limitation this test documented -- and is a deliberate, visible update from
+% #69, which made `undefined` in a nullable union Avro null at the null
+% member's real index. The bytes equal erlavro's (it writes negative block
+% counts, so that form is asked for here).
+m14_explicit_null_value_encodes_as_null_test() ->
     SchemaId = erlav_nif:erlav_init(<<"test/map_union_scalar_values.avsc">>),
     Term = #{<<"mapField">> => #{<<"k1">> => undefined}},
-    ?assertMatch({error, _, _}, erlav_nif:erlav_encode(SchemaId, Term)).
+    ?assertEqual(Term, erlav_nif:erlav_decode_fast(SchemaId, erlav_nif:erlav_encode(SchemaId, Term))),
+    {ok, Json} = file:read_file("test/map_union_scalar_values.avsc"),
+    Encoder = avro:make_simple_encoder(Json, []),
+    Expected = iolist_to_binary(Encoder([{<<"mapField">>, [{<<"k1">>, null}]}])),
+    NegId = erlav_nif:erlav_init(<<"test/map_union_scalar_values.avsc">>, [use_negative_block_count]),
+    ?assertEqual(Expected, erlav_nif:erlav_encode(NegId, Term)).
 
 % The legacy iterator-based erlav_decode only ever handles flat scalar
 % record fields (see correctness_test.erl's decode_paths_string_test for

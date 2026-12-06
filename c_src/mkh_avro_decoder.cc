@@ -527,21 +527,16 @@ ERL_NIF_TERM decode_array(ErlNifEnv* env, SchemaItem * si, uint8_t*& it, const D
 // unsigned value here and is rejected by the same size comparison.
 static inline SchemaItem* select_union_branch(SchemaItem* si, uint8_t*& it, const DecodeCtx& ctx) {
     const uint32_t childNumber = static_cast<uint32_t>(decodeInt32(it, ctx.end));
-    if(si->is_nullable == 1){
-        // Wire index 0 is the null branch; the non-null members follow, so
-        // index i maps to childItems[i - 1] and the valid range is 0..size.
-        if(childNumber == 0){
-            return nullptr;
-        }
-        if(childNumber > si->childItems.size()){
-            throw_union_index(static_cast<int32_t>(childNumber), 0, si->childItems.size() + 1);
-        }
-        return si->childItems[childNumber - 1];
+    // The wire index is the member's position in the schema's list, null
+    // included, so the null branch is at null_index and the members after it
+    // are shifted by one (#69). Valid range: 0 .. union_member_count()-1.
+    if(childNumber >= si->union_member_count()){
+        throw_union_index(static_cast<int32_t>(childNumber), 0, si->union_member_count());
     }
-    if(childNumber >= si->childItems.size()){
-        throw_union_index(static_cast<int32_t>(childNumber), 0, si->childItems.size());
+    if(si->is_nullable == 1 && childNumber == static_cast<uint32_t>(si->null_index)){
+        return nullptr;
     }
-    return si->childItems[childNumber];
+    return si->childItems[si->union_child_index(childNumber)];
 }
 
 ERL_NIF_TERM decode_union(ErlNifEnv* env, SchemaItem * si, uint8_t*& it, const DecodeCtx& ctx) {
