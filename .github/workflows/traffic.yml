@@ -1,0 +1,43 @@
+name: Traffic
+
+# Saves the repository's clone and view counts to traffic.csv on the `traffic`
+# branch. GitHub only reports the last 14 days, so a daily run keeps the history
+# going. See ci/collect_traffic.sh.
+#
+# Needs the repository secret TRAFFIC_TOKEN: a fine-grained personal access token
+# for this repository with the repository permission "Administration: read"
+# (the traffic endpoints are not available to the built-in GITHUB_TOKEN). If it
+# is missing or expired the job fails and the saved history is left untouched.
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+# The built-in token only pushes the `traffic` branch; reading traffic uses
+# TRAFFIC_TOKEN.
+permissions:
+  contents: write
+
+concurrency:
+  group: traffic
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    name: Collect traffic
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Collect
+        env:
+          GH_TOKEN: ${{ secrets.TRAFFIC_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::secret TRAFFIC_TOKEN is not set; see the comment at the top of .github/workflows/traffic.yml"
+            exit 1
+          fi
+          # gh uses GH_TOKEN for the API; the push goes through the credentials
+          # actions/checkout configured (the built-in token), not this one.
+          ci/collect_traffic.sh origin
