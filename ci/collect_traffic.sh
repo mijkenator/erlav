@@ -19,6 +19,11 @@ here="$(cd "$(dirname "$0")" && pwd)"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
+# Checking out the traffic branch replaces the whole working tree, ci/ included,
+# so the merge script has to be copied out while it still exists. (Calling it
+# from "$here" after the checkout failed on the first real run: No such file.)
+cp "$here/traffic_merge.py" "$tmp/traffic_merge.py"
+
 # Fetch both responses BEFORE touching git, and fail on any HTTP error: `gh api`
 # exits non-zero on 4xx/5xx, so a missing or expired token stops the job here
 # and the history is never rewritten.
@@ -37,7 +42,7 @@ existing=""
 [ -f traffic.csv ] && existing=traffic.csv
 
 # Merge into a temp file first: if the script fails, traffic.csv is untouched.
-python3 "$here/traffic_merge.py" "$tmp/clones.json" "$tmp/views.json" $existing > "$tmp/traffic.csv"
+python3 "$tmp/traffic_merge.py" "$tmp/clones.json" "$tmp/views.json" $existing > "$tmp/traffic.csv"
 cp "$tmp/traffic.csv" traffic.csv
 
 git config user.name  >/dev/null 2>&1 || git config user.name  "github-actions[bot]"
