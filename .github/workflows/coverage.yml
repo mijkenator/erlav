@@ -1,10 +1,25 @@
 name: Coverage
 
-# Prototype: C++ line coverage of the NIF, from the eunit suite run against a
-# GCC --coverage build (ci/cpp_coverage.sh). It does not gate anything and is
+# C++ line coverage of the NIF, from the eunit suite run against a GCC
+# --coverage build (ci/cpp_coverage.sh). It does not gate anything and is
 # separate from ci.yml on purpose. `rebar3 eunit --cover` only sees the Erlang
 # wrapper, so it is not used here.
+#
+# On pushes to master the line percentage is also written to coverage.json on
+# the `badges` branch (ci/publish_coverage_badge.sh), which the README badge
+# reads through Shields.io. Pull requests only measure and report.
 on:
+  push:
+    branches: [master]
+    paths:
+      - "c_src/**"
+      - "src/**"
+      - "test/**"
+      - "rebar.config"
+      - "ci/cpp_coverage.sh"
+      - "ci/coverage_badge.sh"
+      - "ci/publish_coverage_badge.sh"
+      - ".github/workflows/coverage.yml"
   pull_request:
     paths:
       - "c_src/**"
@@ -12,11 +27,14 @@ on:
       - "test/**"
       - "rebar.config"
       - "ci/cpp_coverage.sh"
+      - "ci/coverage_badge.sh"
+      - "ci/publish_coverage_badge.sh"
       - ".github/workflows/coverage.yml"
   workflow_dispatch:
 
+# Only the publish step needs to write, and only on master; see its `if:`.
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   cpp-coverage:
@@ -43,7 +61,11 @@ jobs:
       - name: C++ coverage
         env:
           CXXFLAGS: -O3 -include cstdint
-        run: ci/cpp_coverage.sh | tee coverage.log
+        # pipefail: the default `bash -e` ignores the script's exit status when
+        # it is piped into tee, so a failed run would otherwise show green.
+        run: |
+          set -o pipefail
+          ci/cpp_coverage.sh | tee coverage.log
 
       - name: Summary
         if: always()
@@ -66,6 +88,16 @@ jobs:
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
           fi
+
+      # Master only: pull requests and manual runs from other refs never write.
+      # A failed run has no coverage-summary.json, so the badge keeps the last
+      # good value instead of showing a wrong one.
+      - name: Publish coverage badge
+        if: github.ref == 'refs/heads/master' && github.event_name != 'pull_request'
+        run: |
+          ci/coverage_badge.sh coverage-summary.json > "$RUNNER_TEMP/coverage.json"
+          cat "$RUNNER_TEMP/coverage.json"
+          ci/publish_coverage_badge.sh "$RUNNER_TEMP/coverage.json" origin
 
       - uses: actions/upload-artifact@v4
         if: always()
