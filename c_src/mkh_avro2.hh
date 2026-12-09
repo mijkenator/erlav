@@ -233,7 +233,7 @@ encodemap(SchemaItem* si,
         // si->childItems directly, which read_internal_types populated on
         // this very SchemaItem the same way it would for a nullable/union
         // record field). Checked before obj_field, since values_are_union
-        // can be true alongside either obj_field == "complex" (a non-null
+        // can be true alongside either has_child_items (a non-null
         // complex union member) or a scalar obj_field (the union's
         // non-null scalar member) -- neither of the two branches below
         // knows to write the discriminator byte. See #32.
@@ -250,7 +250,7 @@ encodemap(SchemaItem* si,
                 return 8;
             }
         } while (enif_map_iterator_next(env, &iter));
-    } else if (si->obj_field != "complex") { // map of scalar types
+    } else if (!si->has_child_items) { // map of scalar types
         // scalar_type is precomputed at schema-parse time and kept in
         // lockstep with obj_field (see schema_item.hh) -- read it directly
         // instead of re-scanning the scalars table on every map encode.
@@ -520,7 +520,7 @@ encodearray(SchemaItem* si,
         } else {
             encode_long_fast(env, static_cast<int64_t>(len), ret);
         }
-        if (si->obj_field != "complex") {
+        if (!si->has_child_items) {
             // scalar_type is precomputed at schema-parse time and kept in
             // lockstep with obj_field (see schema_item.hh) -- read it
             // directly instead of re-scanning the scalars table on every
@@ -567,7 +567,7 @@ encodearray(SchemaItem* si,
                     }
                 }
             }
-        } else if ((si->obj_field == "complex") && si->array_type == 1) {
+        } else if (si->has_child_items && si->array_type == 1) {
             for (size_t i = 0; i < len; i++) {
                 elem = elems[i];
                 if (enif_is_binary(env, elem)) {

@@ -537,32 +537,103 @@ zero_width_budget_resets_between_decodes_test() ->
               ?assertMatch(#{<<"a">> := _}, erlav_nif:erlav_decode_fast(Id, Big))
       end, lists:seq(1, 5)).
 
-%% ----------- always-on: array whose item type the decoder cannot handle (#41)
+%% ----------- always-on: a type named "complex" (#71), and the #41 array case
 %%
-%% decode_array's last fallback branch used to return `undefined` without
-%% consuming any input, so the field silently came back wrong and every field
-%% after the array decoded from the wrong offset. The only schema found to
-%% reach it is a record named "complex" that refers to itself in an array: a
-%% self-reference is left as the bare name "complex", which is also the
-%% internal marker for "has child schema items". It now fails loudly.
+%% "complex" used to be both the internal marker for "this array/map/union item
+%% is described by childItems" and a legal user type name. A record named
+%% "complex" that refers to itself leaves the bare name "complex" behind after
+%% the first level of expansion, and that read as the marker: decode_array had
+%% no item to decode and returned `undefined` without consuming input, which
+%% desynced every field after it (#41); encodearray and decode_map indexed an
+%% empty childItems and segfaulted (#71). The marker is now a separate flag
+%% (SchemaItem::has_child_items), so "complex" is an ordinary unresolved name.
+%%
+%% Everything here runs in the peer VM: before the fix two of these took the
+%% whole VM down.
 
-%% An empty array never decodes an item, so it still works.
+%% An empty array never decodes an item, so it works.
 complex_named_recursive_empty_array_test() ->
     Id = erlav_nif:erlav_init(path("robust_complex_named.avsc")),
     ?assertEqual(#{<<"v">> => 1, <<"kids">> => [], <<"z">> => 7},
                  erlav_nif:erlav_decode_fast(Id, <<(idx(1))/binary, 0, (idx(7))/binary>>)).
 
-%% One item: used to return {kids => [#{kids => undefined, ...}]} with z read
-%% from the wrong place; now an error, with the field after the array intact
-%% in the empty case above.
-complex_named_recursive_array_item_is_rejected_test_() ->
+%% v=1, kids: 1 item {v=2, kids=[], z=0}, z=7. One level of nesting, with an
+%% empty array at the unresolved level: decodes, and the field after the array
+%% is read from the right place (the #41 symptom was z coming back wrong).
+complex_one_level() ->
+    <<(idx(1))/binary, (idx(1))/binary, (idx(2))/binary, 0,
+      (idx(0))/binary, 0, (idx(7))/binary>>.
+
+%% v=1, kids: 1 item {v=2, kids: 1 item {v=3, ...}, z=0}, z=7. The item at the
+%% unresolved level is not empty, so there is nothing that can decode it.
+complex_two_levels() ->
+    <<(idx(1))/binary, (idx(1))/binary, (idx(2))/binary, (idx(1))/binary,
+      (idx(3))/binary, 0, (idx(0))/binary, 0, (idx(0))/binary, 0, (idx(7))/binary>>.
+
+complex_named_recursive_one_level_decodes_test_() ->
     {timeout, ?TEST_TIMEOUT, fun() ->
-        %% v=1, kids: 1 item {v=2, kids=[], z=0}, z=7
-        Bin = <<(idx(1))/binary, (idx(1))/binary, (idx(2))/binary, 0,
-                (idx(0))/binary, 0, (idx(7))/binary>>,
-        ?assertMatch({ok, {error, "Array decode: unsupported item type" ++ _, 17}},
-                     decode_fast("robust_complex_named.avsc", Bin))
+        ?assertEqual(
+            {ok, #{<<"v">> => 1,
+                   <<"kids">> => [#{<<"v">> => 2, <<"kids">> => [], <<"z">> => 0}],
+                   <<"z">> => 7}},
+            decode_fast("robust_complex_named.avsc", complex_one_level()))
     end}.
+
+%% Too deep for the one-level expansion: a loud failure, never a wrong map or a
+%% silent desync (#41). An unresolved item type raises badarg, as it does for
+%% every other unresolved name.
+complex_named_recursive_two_levels_fail_loudly_test_() ->
+    {timeout, ?TEST_TIMEOUT, fun() ->
+        ?assertEqual({raised, badarg},
+                     decode_fast("robust_complex_named.avsc", complex_two_levels()))
+    end}.
+
+%% The invariant behind the fix: the name "complex" is not special. The same
+%% schema under another name gives identical results for the same bytes.
+complex_name_behaves_like_any_other_name_test_() ->
+    Inputs = [{"empty array", <<(idx(1))/binary, 0, (idx(7))/binary>>},
+              {"one level", complex_one_level()},
+              {"two levels", complex_two_levels()}],
+    [{Label, {timeout, ?TEST_TIMEOUT, fun() ->
+         ?assertEqual(decode_fast("robust_treenode_named.avsc", Bin),
+                      decode_fast("robust_complex_named.avsc", Bin))
+     end}} || {Label, Bin} <- Inputs].
+
+%% Encoding the second level of nesting reached encodearray with an empty
+%% childItems and segfaulted. It is an error for any name.
+complex_named_recursive_encode_two_levels_is_an_error_test_() ->
+    Leaf = #{<<"v">> => 1, <<"kids">> => [], <<"z">> => 2},
+    Mid = #{<<"v">> => 5, <<"kids">> => [Leaf], <<"z">> => 6},
+    Term = #{<<"v">> => 0, <<"kids">> => [Mid], <<"z">> => 3},
+    [{File, {timeout, ?TEST_TIMEOUT, fun() ->
+         ?assertMatch({ok, {error, _, _}}, encode_in_peer(File, Term))
+     end}} || File <- ["robust_complex_named.avsc", "robust_treenode_named.avsc"]].
+
+%% Map values naming an unresolved "complex" reached decode_map's childItems[0]
+%% on an empty vector and segfaulted. Now it is an unresolved name like any
+%% other: the entry cannot be decoded.
+map_values_named_complex_do_not_crash_test_() ->
+    %% m = {"a" => <one value byte>}, z = 5
+    Bin = <<(idx(1))/binary, (idx(1))/binary, $a, (idx(1))/binary, 0, (idx(5))/binary>>,
+    [{"complex", {timeout, ?TEST_TIMEOUT, fun() ->
+         ?assertEqual({raised, badarg}, decode_fast("robust_map_complex.avsc", Bin))
+     end}},
+     {"same as an unresolved name that is not \"complex\"", {timeout, ?TEST_TIMEOUT, fun() ->
+         ?assertEqual(decode_fast("robust_map_unresolved.avsc", Bin),
+                      decode_fast("robust_map_complex.avsc", Bin))
+     end}},
+     %% an empty map has nothing to decode and still works
+     {"empty map", {timeout, ?TEST_TIMEOUT, fun() ->
+         ?assertEqual({ok, #{<<"m">> => #{}, <<"z">> => 5}},
+                      decode_fast("robust_map_complex.avsc", <<0, (idx(5))/binary>>))
+     end}}].
+
+%% Encode in the peer VM, like decode/3 above.
+encode_in_peer(File, Term) ->
+    case call(erlav_nif, erlav_init, [path(File)]) of
+        {ok, Id} when is_integer(Id) -> call(erlav_nif, erlav_encode, [Id, Term]);
+        Other -> {init_failed, Other}
+    end.
 
 %% ------------------------------------- erlav_decode/2 (legacy, iterator based)
 %%
