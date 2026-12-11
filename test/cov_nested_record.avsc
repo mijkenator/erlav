@@ -1,0 +1,1 @@
+{"type": "record", "name": "Outer", "namespace": "erlav.test", "fields": [{"name": "inner", "type": {"type": "record", "name": "Inner", "fields": [{"name": "x", "type": "long"}, {"name": "y", "type": "string"}]}}, {"name": "z", "type": "long"}]}

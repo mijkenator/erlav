@@ -1,0 +1,1 @@
+{"type": "record", "name": "Interop", "namespace": "erlav.test", "fields": [{"name": "a", "type": {"type": "array", "items": ["string", {"type": "map", "values": "long"}]}}, {"name": "z", "type": "long"}]}

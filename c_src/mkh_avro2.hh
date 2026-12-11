@@ -242,7 +242,10 @@ encodemap(SchemaItem* si,
                 continue;
             }
             if (!enif_inspect_binary(env, key, &sbin)) {
-                continue;
+                // Non-binary key: already counted in the block header, so
+                // skipping it would corrupt the stream. See #102.
+                enif_map_iterator_destroy(env, &iter);
+                return 10;
             }
             encode_long_fast(env, static_cast<int64_t>(sbin.size), target);
             target->insert(target->end(), sbin.data, sbin.data + sbin.size);
@@ -283,7 +286,10 @@ encodemap(SchemaItem* si,
                     continue;
                 }
                 if (!enif_inspect_binary(env, key, &sbin)) {
-                    continue;
+                    // Non-binary key: already counted in the block header, so
+                    // skipping it would corrupt the stream. See #102.
+                    enif_map_iterator_destroy(env, &iter);
+                    return 10;
                 }
                 long i64 = 0;
                 int32_t i32 = 0;
@@ -317,7 +323,10 @@ encodemap(SchemaItem* si,
                     continue;
                 }
                 if (!enif_inspect_binary(env, key, &sbin)) {
-                    continue;
+                    // Non-binary key: already counted in the block header, so
+                    // skipping it would corrupt the stream. See #102.
+                    enif_map_iterator_destroy(env, &iter);
+                    return 10;
                 }
                 // encode key: length-prefixed string
                 encode_long_fast(env, static_cast<int64_t>(sbin.size), target);
@@ -332,7 +341,10 @@ encodemap(SchemaItem* si,
                 continue;
             }
             if (!enif_inspect_binary(env, key, &sbin)) {
-                continue;
+                // Non-binary key: already counted in the block header, so
+                // skipping it would corrupt the stream. See #102.
+                enif_map_iterator_destroy(env, &iter);
+                return 10;
             }
             // encode key: length-prefixed string
             encode_long_fast(env, static_cast<int64_t>(sbin.size), target);
