@@ -31,7 +31,7 @@ struct SubTarget {
 };
 
 static bool find_array_record(SchemaItem* arr, SubTarget& out) {
-    if (arr->obj_field != "complex" || arr->array_type != 0 || arr->childItems.size() != 1) {
+    if (!arr->has_child_items || arr->array_type != 0 || arr->childItems.size() != 1) {
         return false;
     }
     SchemaItem* item = arr->childItems[0];

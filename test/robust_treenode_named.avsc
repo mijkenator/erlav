@@ -1,0 +1,5 @@
+{"type": "record", "name": "treenode", "namespace": "erlav.test",
+ "fields": [
+   {"name": "v", "type": "long"},
+   {"name": "kids", "type": {"type": "array", "items": "treenode"}},
+   {"name": "z", "type": "long"}]}
