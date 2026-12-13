@@ -1,0 +1,287 @@
+{
+ "type": "record",
+ "name": "Wide70",
+ "namespace": "erlav.test",
+ "fields": [
+  {
+   "name": "f0",
+   "type": "long"
+  },
+  {
+   "name": "f1",
+   "type": "long"
+  },
+  {
+   "name": "f2",
+   "type": "long"
+  },
+  {
+   "name": "f3",
+   "type": "long"
+  },
+  {
+   "name": "f4",
+   "type": "long"
+  },
+  {
+   "name": "f5",
+   "type": "long"
+  },
+  {
+   "name": "f6",
+   "type": "long"
+  },
+  {
+   "name": "f7",
+   "type": "long"
+  },
+  {
+   "name": "f8",
+   "type": "long"
+  },
+  {
+   "name": "f9",
+   "type": "long"
+  },
+  {
+   "name": "f10",
+   "type": "long"
+  },
+  {
+   "name": "f11",
+   "type": "long"
+  },
+  {
+   "name": "f12",
+   "type": "long"
+  },
+  {
+   "name": "f13",
+   "type": "long"
+  },
+  {
+   "name": "f14",
+   "type": "long"
+  },
+  {
+   "name": "f15",
+   "type": "long"
+  },
+  {
+   "name": "f16",
+   "type": "long"
+  },
+  {
+   "name": "f17",
+   "type": "long"
+  },
+  {
+   "name": "f18",
+   "type": "long"
+  },
+  {
+   "name": "f19",
+   "type": "long"
+  },
+  {
+   "name": "f20",
+   "type": "long"
+  },
+  {
+   "name": "f21",
+   "type": "long"
+  },
+  {
+   "name": "f22",
+   "type": "long"
+  },
+  {
+   "name": "f23",
+   "type": "long"
+  },
+  {
+   "name": "f24",
+   "type": "long"
+  },
+  {
+   "name": "f25",
+   "type": "long"
+  },
+  {
+   "name": "f26",
+   "type": "long"
+  },
+  {
+   "name": "f27",
+   "type": "long"
+  },
+  {
+   "name": "f28",
+   "type": "long"
+  },
+  {
+   "name": "f29",
+   "type": "long"
+  },
+  {
+   "name": "f30",
+   "type": "long"
+  },
+  {
+   "name": "f31",
+   "type": "long"
+  },
+  {
+   "name": "f32",
+   "type": "long"
+  },
+  {
+   "name": "f33",
+   "type": "long"
+  },
+  {
+   "name": "f34",
+   "type": "long"
+  },
+  {
+   "name": "f35",
+   "type": "long"
+  },
+  {
+   "name": "f36",
+   "type": "long"
+  },
+  {
+   "name": "f37",
+   "type": "long"
+  },
+  {
+   "name": "f38",
+   "type": "long"
+  },
+  {
+   "name": "f39",
+   "type": "long"
+  },
+  {
+   "name": "f40",
+   "type": "long"
+  },
+  {
+   "name": "f41",
+   "type": "long"
+  },
+  {
+   "name": "f42",
+   "type": "long"
+  },
+  {
+   "name": "f43",
+   "type": "long"
+  },
+  {
+   "name": "f44",
+   "type": "long"
+  },
+  {
+   "name": "f45",
+   "type": "long"
+  },
+  {
+   "name": "f46",
+   "type": "long"
+  },
+  {
+   "name": "f47",
+   "type": "long"
+  },
+  {
+   "name": "f48",
+   "type": "long"
+  },
+  {
+   "name": "f49",
+   "type": "long"
+  },
+  {
+   "name": "f50",
+   "type": "long"
+  },
+  {
+   "name": "f51",
+   "type": "long"
+  },
+  {
+   "name": "f52",
+   "type": "long"
+  },
+  {
+   "name": "f53",
+   "type": "long"
+  },
+  {
+   "name": "f54",
+   "type": "long"
+  },
+  {
+   "name": "f55",
+   "type": "long"
+  },
+  {
+   "name": "f56",
+   "type": "long"
+  },
+  {
+   "name": "f57",
+   "type": "long"
+  },
+  {
+   "name": "f58",
+   "type": "long"
+  },
+  {
+   "name": "f59",
+   "type": "long"
+  },
+  {
+   "name": "f60",
+   "type": "long"
+  },
+  {
+   "name": "f61",
+   "type": "long"
+  },
+  {
+   "name": "f62",
+   "type": "long"
+  },
+  {
+   "name": "f63",
+   "type": "long"
+  },
+  {
+   "name": "f64",
+   "type": "long"
+  },
+  {
+   "name": "f65",
+   "type": "long"
+  },
+  {
+   "name": "f66",
+   "type": "long"
+  },
+  {
+   "name": "f67",
+   "type": "long"
+  },
+  {
+   "name": "f68",
+   "type": "long"
+  },
+  {
+   "name": "f69",
+   "type": "long"
+  }
+ ]
+}
