@@ -17,11 +17,8 @@
 using json = nlohmann::json;
 
 std::map<int, mkh_avro2::SchemaItem*> erlav_encoders_map;
-// Keyed by (filename, use_negative_block_count) so the same .avsc file can
-// be registered twice -- once for each encoding mode -- and get distinct
-// schema ids, rather than the second erlav_init call silently returning the
-// first mode's id.
-std::map<std::tuple<std::string, bool, bool>, int> erlav_schema_map;
+// Each distinct set of schema options has its own id.
+std::map<std::tuple<std::string, bool, bool, size_t>, int> erlav_schema_map;
 
 // Guards both global maps above. BEAM schedulers can call erlav_init/1
 // concurrently from different threads (nothing in OTP serializes NIF calls
@@ -59,11 +56,9 @@ make_error_tuple(ErlNifEnv* env, const std::string& msg, int code) {
     return enif_make_tuple3(env, t1, t2, t3);
 }
 
-// Shared body for erlav_init/1 and erlav_init/2 -- the only difference
-// between the two arities is whether use_negative_block_count is on, so
-// both NIF entry points parse their own arguments and delegate here.
+// Shared body for erlav_init/1 and erlav_init/2.
 ERL_NIF_TERM
-erlav_init_impl(ErlNifEnv* env, ERL_NIF_TERM filename_term, bool use_negative_block_count, bool decode_sub_binaries) {
+erlav_init_impl(ErlNifEnv* env, ERL_NIF_TERM filename_term, bool use_negative_block_count, bool decode_sub_binaries, size_t encoder_binary_capacity) {
     ErlNifBinary sbin;
     std::string filename;
     int ret;
@@ -77,7 +72,7 @@ erlav_init_impl(ErlNifEnv* env, ERL_NIF_TERM filename_term, bool use_negative_bl
         return make_error_tuple(env, "erlav_init: argument is not a binary", 100);
     }
     filename.assign((const char*) sbin.data, sbin.size);
-    auto key = std::make_tuple(filename, use_negative_block_count, decode_sub_binaries);
+    auto key = std::make_tuple(filename, use_negative_block_count, decode_sub_binaries, encoder_binary_capacity);
 
     std::unique_lock<std::shared_mutex> lock(erlav_schema_mutex);
 
@@ -98,6 +93,7 @@ erlav_init_impl(ErlNifEnv* env, ERL_NIF_TERM filename_term, bool use_negative_bl
     try {
         ret = static_cast<int>(erlav_schema_map.size()) + 1;
         auto* schema = mkh_avro2::read_schema(filename, use_negative_block_count, decode_sub_binaries);
+        schema->encoder_binary_capacity = encoder_binary_capacity;
         // Only register the new id once parsing has fully succeeded --
         // registering `key` first and filling in erlav_encoders_map after
         // (the previous order) meant a throw here left erlav_schema_map
@@ -124,28 +120,50 @@ erlav_init_impl(ErlNifEnv* env, ERL_NIF_TERM filename_term, bool use_negative_bl
 
 ERL_NIF_TERM
 erlav_init_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]) {
-    return erlav_init_impl(env, argv[0], false, false);
+    return erlav_init_impl(env, argv[0], false, false, 0);
 }
 
-// erlav_init/2 -- argv[1] is an options list. The only option recognized
-// today is the atom `use_negative_block_count`, which registers the schema
+// erlav_init/2 -- argv[1] is an options list. `use_negative_block_count`
+// registers the schema
 // so encodearray/encodemap (mkh_avro2.hh) emit Avro's negative block-count
 // form instead of the default plain positive count (see #15 -- this is the
 // form erlavro's own encoder emits for essentially every array/map). The
 // atom `decode_sub_binaries` makes erlav_decode_fast/2 return strings/bytes
-// of 65+ bytes as sub-binaries of the input (see #74).
+// of 65+ bytes as sub-binaries of the input (see #74). The tuple
+// {encoder_buffer, {binary, Capacity}} selects a request-owned binary buffer.
 ERL_NIF_TERM
 erlav_init_nif2(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]) {
     ERL_NIF_TERM list = argv[1];
     ERL_NIF_TERM head;
     bool use_negative_block_count = false;
     bool decode_sub_binaries = false;
+    size_t encoder_binary_capacity = 0;
+    bool seen_encoder_buffer = false;
 
     if (!enif_is_list(env, list)) {
         return enif_make_badarg(env);
     }
     while (enif_get_list_cell(env, list, &head, &list)) {
         char atom[32];
+        int arity;
+        const ERL_NIF_TERM* tuple;
+        if (enif_get_tuple(env, head, &arity, &tuple) && arity > 0 &&
+            enif_is_identical(tuple[0], enif_make_atom(env, "encoder_buffer"))) {
+            const ERL_NIF_TERM* spec;
+            int spec_arity;
+            ErlNifUInt64 capacity;
+            if (seen_encoder_buffer || arity != 2 ||
+                !enif_get_tuple(env, tuple[1], &spec_arity, &spec) ||
+                spec_arity != 2 ||
+                !enif_is_identical(spec[0], enif_make_atom(env, "binary")) ||
+                !enif_get_uint64(env, spec[1], &capacity) || capacity == 0 ||
+                capacity > SIZE_MAX) {
+                return enif_make_badarg(env);
+            }
+            encoder_binary_capacity = static_cast<size_t>(capacity);
+            seen_encoder_buffer = true;
+            continue;
+        }
         if (enif_get_atom(env, head, atom, sizeof(atom), ERL_NIF_LATIN1) &&
             std::strcmp(atom, "use_negative_block_count") == 0) {
             use_negative_block_count = true;
@@ -155,7 +173,9 @@ erlav_init_nif2(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]) {
         }
     }
 
-    return erlav_init_impl(env, argv[0], use_negative_block_count, decode_sub_binaries);
+    if (!enif_is_empty_list(env, list)) return enif_make_badarg(env);
+
+    return erlav_init_impl(env, argv[0], use_negative_block_count, decode_sub_binaries, encoder_binary_capacity);
 }
 
 ERL_NIF_TERM
