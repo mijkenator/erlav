@@ -85,6 +85,22 @@ allocates its own buffer, so this mode may be slower for some workloads.
 The default and other schema options are unaffected; schemas initialized with
 different encoder buffer capacities receive distinct schema IDs.
 
+On randomized OpenRTB-like records, the binary-backed mode compared with the
+default vector mode as follows (two runs, macOS arm64, OTP 29, one scheduler):
+
+| Median encoded size | Initial capacity hint | Binary mode vs. vector |
+|---:|---:|---:|
+| 2.3 KB | 1 KiB | 2% faster |
+| 2.3 KB | 8 KiB | 11% slower |
+| 39 KB | 8 or 64 KiB | 10–14% faster |
+| 779 KB | 64 KiB | 6–9% slower |
+| 779 KB | 1 MiB | 41–44% faster |
+
+These synthetic results depend on record sizes and capacity hints. For the
+large-record corpus, returned binaries retained a median 1 MiB allocation
+and up to 2 MiB after growth. See the [benchmark details and reproduction
+steps](docs/encoder-buffer-random-openrtb-perf.md).
+
 ### Decoding long strings without copying: `decode_sub_binaries`
 
 By default `erlav_decode_fast/2` copies every decoded string and `bytes` value
