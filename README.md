@@ -63,6 +63,28 @@ DecodedTerm = erlav_nif:erlav_decode_fast(SchemaId, Ret)
 Plain `erlav_init/1` (no options) keeps emitting today's positive-count
 form, unchanged.
 
+### Encoding with a preallocated binary
+
+By default, the encoder reuses a per-scheduler buffer and copies the result
+into an Erlang binary. For schemas whose encoded size is reasonably
+predictable, you can instead allocate an Erlang binary for each call and
+write directly into it:
+
+```erlang
+SchemaId = erlav_nif:erlav_init(<<"priv/tschema2.avsc">>,
+    [{encoder_buffer, {binary, 1048576}}]),
+Encoded = erlav_nif:erlav_encode(SchemaId, Term)
+```
+
+The positive integer is the initial capacity in bytes, not a maximum; the
+buffer grows when needed. The result is a binary containing only the encoded
+bytes. It may retain the entire allocated buffer until the result is garbage
+collected, including unused capacity. Choose a hint suited to the workload,
+particularly if results are kept or many encodes run concurrently. Each call
+allocates its own buffer, so this mode may be slower for some workloads.
+The default and other schema options are unaffected; schemas initialized with
+different encoder buffer capacities receive distinct schema IDs.
+
 ### Decoding long strings without copying: `decode_sub_binaries`
 
 By default `erlav_decode_fast/2` copies every decoded string and `bytes` value

@@ -203,6 +203,10 @@ struct SchemaItem {
     // for as long as any decoded value is held.
     bool decode_sub_binaries = false;
 
+    // Zero selects the reusable vector; otherwise this is the initial
+    // capacity of the request-owned binary output buffer, in bytes.
+    size_t encoder_binary_capacity = 0;
+
     // Propagates the schema-init-time encoding choice to every node in the
     // tree (including union-member children in childItems), so
     // encodearray/encodemap can read si->use_negative_block_count directly
