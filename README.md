@@ -63,6 +63,44 @@ DecodedTerm = erlav_nif:erlav_decode_fast(SchemaId, Ret)
 Plain `erlav_init/1` (no options) keeps emitting today's positive-count
 form, unchanged.
 
+### Encoding with a preallocated binary
+
+By default, the encoder reuses a per-scheduler buffer and copies the result
+into an Erlang binary. For schemas whose encoded size is reasonably
+predictable, you can instead allocate an Erlang binary for each call and
+write directly into it:
+
+```erlang
+SchemaId = erlav_nif:erlav_init(<<"priv/tschema2.avsc">>,
+    [{encoder_buffer, {binary, 1048576}}]),
+Encoded = erlav_nif:erlav_encode(SchemaId, Term)
+```
+
+The positive integer is the initial capacity in bytes, not a maximum; the
+buffer grows when needed. The result is a binary containing only the encoded
+bytes. It may retain the entire allocated buffer until the result is garbage
+collected, including unused capacity. Choose a hint suited to the workload,
+particularly if results are kept or many encodes run concurrently. Each call
+allocates its own buffer, so this mode may be slower for some workloads.
+The default and other schema options are unaffected; schemas initialized with
+different encoder buffer capacities receive distinct schema IDs.
+
+On randomized OpenRTB-like records, the binary-backed mode compared with the
+default vector mode as follows (two runs, macOS arm64, OTP 29, one scheduler):
+
+| Median encoded size | Initial capacity hint | Binary mode vs. vector |
+|---:|---:|---:|
+| 2.3 KB | 1 KiB | 2% faster |
+| 2.3 KB | 8 KiB | 11% slower |
+| 39 KB | 8 or 64 KiB | 10–14% faster |
+| 779 KB | 64 KiB | 6–9% slower |
+| 779 KB | 1 MiB | 41–44% faster |
+
+These synthetic results depend on record sizes and capacity hints. For the
+large-record corpus, returned binaries retained a median 1 MiB allocation
+and up to 2 MiB after growth. See the [benchmark details and reproduction
+steps](docs/encoder-buffer-random-openrtb-perf.md).
+
 ### Decoding long strings without copying: `decode_sub_binaries`
 
 By default `erlav_decode_fast/2` copies every decoded string and `bytes` value

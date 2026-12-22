@@ -20,37 +20,108 @@ using json = nlohmann::json;
 namespace mkh_avro2 {
 
 
+// A request-owned buffer. Once transferred to BEAM it cannot be reused:
+// the returned sub-binary may outlive the encoding call.
+class BinaryEncodeBuffer {
+    ErlNifBinary bin_{};
+    size_t size_ = 0;
+    size_t initial_capacity_;
+    bool owned_ = false;
+
+    void reserve(size_t required) {
+        if (owned_ && required <= bin_.size) return;
+        size_t capacity = owned_ ? bin_.size : initial_capacity_;
+        while (capacity < required) {
+            if (capacity > SIZE_MAX / 2) { capacity = required; break; }
+            capacity *= 2;
+        }
+        if (!(owned_ ? enif_realloc_binary(&bin_, capacity)
+                     : enif_alloc_binary(capacity, &bin_))) {
+            throw std::bad_alloc();
+        }
+        owned_ = true;
+    }
+public:
+    explicit BinaryEncodeBuffer(size_t initial_capacity = 256)
+        : initial_capacity_(initial_capacity) {}
+    BinaryEncodeBuffer(const BinaryEncodeBuffer&) = delete;
+    BinaryEncodeBuffer& operator=(const BinaryEncodeBuffer&) = delete;
+    ~BinaryEncodeBuffer() { if (owned_) enif_release_binary(&bin_); }
+    size_t size() const { return size_; }
+    uint8_t* data() { return bin_.data; }
+    uint8_t* begin() { return bin_.data; }
+    uint8_t* end() { return size_ ? bin_.data + size_ : bin_.data; }
+    uint8_t& at(size_t index) { return bin_.data[index]; }
+    void resize(size_t size) { if (size > size_) reserve(size); size_ = size; }
+    void push_back(uint8_t value) {
+        if (size_ == SIZE_MAX) throw std::bad_alloc();
+        reserve(size_ + 1);
+        bin_.data[size_++] = value;
+    }
+    template <typename It> void insert(uint8_t*, It first, It last) {
+        if (first == last) return;
+        size_t count = static_cast<size_t>(last - first);
+        if (count > SIZE_MAX - size_) throw std::bad_alloc();
+        reserve(size_ + count);
+        memcpy(bin_.data + size_, &*first, count);
+        size_ += count;
+    }
+    ERL_NIF_TERM finish(ErlNifEnv* env) {
+        reserve(size_);
+        ERL_NIF_TERM binary = enif_make_binary(env, &bin_);
+        owned_ = false;
+        return enif_make_sub_binary(env, binary, 0, size_);
+    }
+};
+
 extern const std::vector<std::string> scalars;
 
 SchemaItem* read_schema(std::string, bool use_negative_block_count = false, bool decode_sub_binaries = false);
 ERL_NIF_TERM encode(ErlNifEnv*, SchemaItem*, const ERL_NIF_TERM*);
-int encodevalue(SchemaItem*, ErlNifEnv*, ERL_NIF_TERM*, std::vector<uint8_t>*);
-int encodescalar(int, ErlNifEnv*, ERL_NIF_TERM*, std::vector<uint8_t>*);
-int encodeunion(SchemaItem*, ErlNifEnv*, ERL_NIF_TERM*, std::vector<uint8_t>*);
-int encodearray(SchemaItem*, ErlNifEnv*, ERL_NIF_TERM*, std::vector<uint8_t>*);
+template <typename Buffer>
+int encodevalue(SchemaItem*, ErlNifEnv*, ERL_NIF_TERM*, Buffer*);
+template <typename Buffer>
+int encodescalar(int, ErlNifEnv*, ERL_NIF_TERM*, Buffer*);
+template <typename Buffer>
+int encodeunion(SchemaItem*, ErlNifEnv*, ERL_NIF_TERM*, Buffer*);
+template <typename Buffer>
+int encodearray(SchemaItem*, ErlNifEnv*, ERL_NIF_TERM*, Buffer*);
+template <typename Buffer>
 int encoderecord(SchemaItem* si,
                  ErlNifEnv*,
                  const ERL_NIF_TERM*,
-                 std::vector<uint8_t>*);
-int encodemap(SchemaItem* si, ErlNifEnv*, ERL_NIF_TERM*, std::vector<uint8_t>*);
-int encode_int(ErlNifEnv*, ERL_NIF_TERM*, std::vector<uint8_t>*);
-int encode_int(ErlNifEnv*, int, std::vector<uint8_t>*);
-int encode_long(ErlNifEnv*, ERL_NIF_TERM*, std::vector<uint8_t>*);
-int encode_long_fast(ErlNifEnv*, int64_t, std::vector<uint8_t>*);
-int encode_float(ErlNifEnv*, ERL_NIF_TERM*, std::vector<uint8_t>*);
-int encode_double(ErlNifEnv*, ERL_NIF_TERM*, std::vector<uint8_t>*);
-int encode_string(ErlNifEnv*, ERL_NIF_TERM*, std::vector<uint8_t>*);
-int encode_bytes(ErlNifEnv*, ERL_NIF_TERM*, std::vector<uint8_t>*);
-int encode_boolean(ErlNifEnv*, ERL_NIF_TERM*, std::vector<uint8_t>*);
+                 Buffer*);
+template <typename Buffer>
+int encodemap(SchemaItem* si, ErlNifEnv*, ERL_NIF_TERM*, Buffer*);
+template <typename Buffer>
+int encode_int(ErlNifEnv*, ERL_NIF_TERM*, Buffer*);
+template <typename Buffer>
+int encode_int(ErlNifEnv*, int, Buffer*);
+template <typename Buffer>
+int encode_long(ErlNifEnv*, ERL_NIF_TERM*, Buffer*);
+template <typename Buffer>
+int encode_long_fast(ErlNifEnv*, int64_t, Buffer*);
+template <typename Buffer>
+int encode_float(ErlNifEnv*, ERL_NIF_TERM*, Buffer*);
+template <typename Buffer>
+int encode_double(ErlNifEnv*, ERL_NIF_TERM*, Buffer*);
+template <typename Buffer>
+int encode_string(ErlNifEnv*, ERL_NIF_TERM*, Buffer*);
+template <typename Buffer>
+int encode_bytes(ErlNifEnv*, ERL_NIF_TERM*, Buffer*);
+template <typename Buffer>
+int encode_boolean(ErlNifEnv*, ERL_NIF_TERM*, Buffer*);
 int enif_get_bool(ErlNifEnv*, ERL_NIF_TERM*, bool*);
+template <typename Buffer>
 int encodeenum(SchemaItem* si,
                ErlNifEnv*,
                ERL_NIF_TERM*,
-               std::vector<uint8_t>*);
+               Buffer*);
+template <typename Buffer>
 int encode_fixed(SchemaItem* si,
                   ErlNifEnv*,
                   ERL_NIF_TERM*,
-                  std::vector<uint8_t>*);
+                  Buffer*);
 size_t encodeInt32(int32_t, std::array<uint8_t, 5>& output) noexcept;
 size_t encodeVarint(int64_t, std::array<uint8_t, 10>& output) noexcept;
 size_t encodeVarint(int64_t, std::vector<uint8_t>&) noexcept;
@@ -59,35 +130,25 @@ size_t encodeInt32Raw(int32_t, uint8_t* output) noexcept;
 
 ERL_NIF_TERM
 encode(ErlNifEnv* env, SchemaItem* si, const ERL_NIF_TERM* input) {
-    ERL_NIF_TERM binary;
-    ErlNifBinary retbin;
-
-    // Reused across calls on this scheduler thread instead of allocating a
-    // fresh ~10KB buffer every encode. NIFs run to completion on the calling
-    // thread with no reentrancy into encode() itself, so thread_local is
-    // safe here. clear() keeps the underlying allocation (capacity is not
-    // released), so after a few calls this settles at roughly the largest
-    // record size seen on this thread -- steady-state encodes become
-    // allocation-free. Cleared at the top of every call (not just on
-    // success) so a prior call that threw mid-encode never leaks partial
-    // bytes into the next one.
-    thread_local std::vector<uint8_t> retv;
-    retv.clear();
-    if (retv.capacity() == 0) {
-        retv.reserve(10000);
-    }
-
     if (!enif_is_map(env, *input)) {
         return enif_make_badarg(env);
     }
+    if (si->encoder_binary_capacity != 0) {
+        BinaryEncodeBuffer retv(si->encoder_binary_capacity);
+        encoderecord(si, env, input, &retv);
+        return retv.finish(env);
+    }
 
+    // Reuse the vector per scheduler, and copy it into a fresh BEAM binary.
+    thread_local std::vector<uint8_t> retv;
+    retv.clear();
+    if (retv.capacity() == 0) retv.reserve(10000);
     encoderecord(si, env, input, &retv);
+    ErlNifBinary retbin;
+    if (!enif_alloc_binary(retv.size(), &retbin)) throw std::bad_alloc();
+    if (!retv.empty()) memcpy(retbin.data, retv.data(), retv.size());
+    return enif_make_binary(env, &retbin);
 
-    auto retlen = retv.size();
-    enif_alloc_binary(retlen, &retbin);
-    memcpy(retbin.data, retv.data(), retlen);
-    binary = enif_make_binary(env, &retbin);
-    return binary;
 }
 
 // A record field declared with the bare type "null" (not as a union member).
@@ -106,11 +167,12 @@ encode_null_field(ErlNifEnv* env, ERL_NIF_TERM* val) {
     return 1;
 }
 
+template <typename Buffer>
 int
 encodevalue(SchemaItem* si,
             ErlNifEnv* env,
             ERL_NIF_TERM* val,
-            std::vector<uint8_t>* ret) {
+            Buffer* ret) {
     switch (si->obj_type) {
         case 0:
             // "null" is not in the scalars table, so a bare-null field has
@@ -138,11 +200,12 @@ encodevalue(SchemaItem* si,
     return 0;
 }
 
+template <typename Buffer>
 int
 encodeenum(SchemaItem* si,
            ErlNifEnv* env,
            ERL_NIF_TERM* input,
-           std::vector<uint8_t>* ret) {
+           Buffer* ret) {
     ErlNifBinary sbin;
     std::string enumval;
 
@@ -163,11 +226,12 @@ encodeenum(SchemaItem* si,
 // Avro "fixed" -- exactly si->fixed_size bytes, written as-is with no
 // length prefix (unlike bytes/string, whose length is wire-encoded from
 // the data). See #39.
+template <typename Buffer>
 int
 encode_fixed(SchemaItem* si,
              ErlNifEnv* env,
              ERL_NIF_TERM* input,
-             std::vector<uint8_t>* ret) {
+             Buffer* ret) {
     ErlNifBinary sbin;
 
     if (!enif_inspect_binary(env, *input, &sbin)) {
@@ -187,11 +251,12 @@ encode_fixed(SchemaItem* si,
     return 0;
 }
 
+template <typename Buffer>
 int
 encodemap(SchemaItem* si,
           ErlNifEnv* env,
           ERL_NIF_TERM* input,
-          std::vector<uint8_t>* ret) {
+          Buffer* ret) {
     ErlNifMapIterator iter;
     ERL_NIF_TERM key;
     ERL_NIF_TERM val;
@@ -218,8 +283,8 @@ encodemap(SchemaItem* si,
     // when there's at least one entry -- an empty map is still just a
     // single 0 byte in both forms.
     bool negative = si->use_negative_block_count && map_size > 0;
-    std::vector<uint8_t> block_buf;
-    std::vector<uint8_t>* target = ret;
+    Buffer block_buf;
+    Buffer* target = ret;
     if (negative) {
         target = &block_buf;
     } else {
@@ -388,12 +453,13 @@ static constexpr size_t SMALL_RECORD_FIELD_THRESHOLD = 3;
 // #26. static inline with a trivial body, so this is expected to disappear
 // after inlining; it does not touch the small-record path's dominant cost
 // (the enif_get_map_value calls themselves).
+template <typename Buffer>
 static inline void
 encode_field_or_default(SchemaItem* it,
                          ERL_NIF_TERM* val,
                          bool found,
                          ErlNifEnv* env,
-                         std::vector<uint8_t>* ret,
+                         Buffer* ret,
                          const std::string& rec_name) {
     if (found) {
         int encodeCode = encodevalue(it, env, val, ret);
@@ -419,11 +485,12 @@ encode_field_or_default(SchemaItem* it,
     }
 }
 
+template <typename Buffer>
 int
 encoderecord(SchemaItem* si,
              ErlNifEnv* env,
              const ERL_NIF_TERM* input,
-             std::vector<uint8_t>* ret) {
+             Buffer* ret) {
     if (!enif_is_map(env, *input)) {
         return 9;
     }
@@ -491,11 +558,12 @@ encoderecord(SchemaItem* si,
     return 0;
 }
 
+template <typename Buffer>
 int
 encodearray(SchemaItem* si,
             ErlNifEnv* env,
             ERL_NIF_TERM* val,
-            std::vector<uint8_t>* ret) {
+            Buffer* ret) {
     ERL_NIF_TERM elem;
     if (enif_is_list(env, *val)) {
         // Single-pass list traversal: collect element handles into a
@@ -525,8 +593,8 @@ encodearray(SchemaItem* si,
         // afterwards. Only entered when there's at least one element -- an
         // empty array is still just a single 0 byte in both forms.
         bool negative = si->use_negative_block_count && len > 0;
-        std::vector<uint8_t> block_buf;
-        std::vector<uint8_t>* target = ret;
+        Buffer block_buf;
+        Buffer* target = ret;
         if (negative) {
             target = &block_buf;
         } else {
@@ -721,8 +789,9 @@ is_undefined_atom(ErlNifEnv* env, const ERL_NIF_TERM* val) {
 
 // Writes a union branch index. zigzag(i) = 2i is one byte below 64, which is
 // every real union; the general encoder is only for the pathological rest.
+template <typename Buffer>
 static inline void
-write_union_index(ErlNifEnv* env, int index, std::vector<uint8_t>* ret) {
+write_union_index(ErlNifEnv* env, int index, Buffer* ret) {
     if (index >= 0 && index < 64) {
         ret->push_back(static_cast<uint8_t>(index << 1));
     } else {
@@ -730,11 +799,12 @@ write_union_index(ErlNifEnv* env, int index, std::vector<uint8_t>* ret) {
     }
 }
 
+template <typename Buffer>
 int
 encodeunion(SchemaItem* si,
             ErlNifEnv* env,
             ERL_NIF_TERM* val,
-            std::vector<uint8_t>* ret) {
+            Buffer* ret) {
     // The wire index of each member is its position in the schema's member
     // list, null included (#69): see SchemaItem::union_wire_index. It used to
     // be childItems index + is_nullable, i.e. "null is always first".
@@ -782,11 +852,12 @@ encodeunion(SchemaItem* si,
     return 0;
 }
 
+template <typename Buffer>
 int
 encodescalar(int scalar_type,
              ErlNifEnv* env,
              ERL_NIF_TERM* val,
-             std::vector<uint8_t>* ret) {
+             Buffer* ret) {
     switch (scalar_type) {
         case 0:
             return encode_int(env, val, ret);
@@ -1079,8 +1150,9 @@ encodeInt32(int32_t input, std::array<uint8_t, 5>& output) noexcept {
     return encodeInt32Raw(input, output.data());
 }
 
+template <typename Buffer>
 int
-encode_int(ErlNifEnv* env, ERL_NIF_TERM* input, std::vector<uint8_t>* ret) {
+encode_int(ErlNifEnv* env, ERL_NIF_TERM* input, Buffer* ret) {
     std::array<uint8_t, 5> output;
     int32_t i32;
 
@@ -1092,8 +1164,9 @@ encode_int(ErlNifEnv* env, ERL_NIF_TERM* input, std::vector<uint8_t>* ret) {
     return 0;
 }
 
+template <typename Buffer>
 int
-encode_int(ErlNifEnv* env, int input, std::vector<uint8_t>* ret) {
+encode_int(ErlNifEnv* env, int input, Buffer* ret) {
     std::array<uint8_t, 5> output;
     int32_t i32;
 
@@ -1103,8 +1176,9 @@ encode_int(ErlNifEnv* env, int input, std::vector<uint8_t>* ret) {
     return 0;
 }
 
+template <typename Buffer>
 int
-encode_long(ErlNifEnv* env, ERL_NIF_TERM* input, std::vector<uint8_t>* ret) {
+encode_long(ErlNifEnv* env, ERL_NIF_TERM* input, Buffer* ret) {
     std::array<uint8_t, 10> output;
     long i64;
 
@@ -1116,16 +1190,18 @@ encode_long(ErlNifEnv* env, ERL_NIF_TERM* input, std::vector<uint8_t>* ret) {
     return 0;
 }
 
+template <typename Buffer>
 int
-encode_long_fast(ErlNifEnv* env, int64_t input, std::vector<uint8_t>* ret) {
+encode_long_fast(ErlNifEnv* env, int64_t input, Buffer* ret) {
     std::array<uint8_t, 10> output;
     auto len = encodeInt64(input, output);
     ret->insert(ret->end(), output.data(), output.data() + len);
     return 0;
 }
 
+template <typename Buffer>
 int
-encode_float(ErlNifEnv* env, ERL_NIF_TERM* input, std::vector<uint8_t>* ret) {
+encode_float(ErlNifEnv* env, ERL_NIF_TERM* input, Buffer* ret) {
     float f;
     double dbl;
     long i64;
@@ -1145,8 +1221,9 @@ encode_float(ErlNifEnv* env, ERL_NIF_TERM* input, std::vector<uint8_t>* ret) {
     return 0;
 }
 
+template <typename Buffer>
 int
-encode_double(ErlNifEnv* env, ERL_NIF_TERM* input, std::vector<uint8_t>* ret) {
+encode_double(ErlNifEnv* env, ERL_NIF_TERM* input, Buffer* ret) {
     double dbl;
     long i64;
 
@@ -1163,8 +1240,9 @@ encode_double(ErlNifEnv* env, ERL_NIF_TERM* input, std::vector<uint8_t>* ret) {
     return 0;
 }
 
+template <typename Buffer>
 inline int
-encode_binary_data(ErlNifEnv* env, ERL_NIF_TERM* input, std::vector<uint8_t>* ret) {
+encode_binary_data(ErlNifEnv* env, ERL_NIF_TERM* input, Buffer* ret) {
     ErlNifBinary sbin;
 
     if (!enif_inspect_binary(env, *input, &sbin)) {
@@ -1190,18 +1268,21 @@ encode_binary_data(ErlNifEnv* env, ERL_NIF_TERM* input, std::vector<uint8_t>* re
     return 0;
 }
 
+template <typename Buffer>
 int
-encode_string(ErlNifEnv* env, ERL_NIF_TERM* input, std::vector<uint8_t>* ret) {
+encode_string(ErlNifEnv* env, ERL_NIF_TERM* input, Buffer* ret) {
     return encode_binary_data(env, input, ret);
 }
 
+template <typename Buffer>
 int
-encode_bytes(ErlNifEnv* env, ERL_NIF_TERM* input, std::vector<uint8_t>* ret) {
+encode_bytes(ErlNifEnv* env, ERL_NIF_TERM* input, Buffer* ret) {
     return encode_binary_data(env, input, ret);
 }
 
+template <typename Buffer>
 int
-encode_boolean(ErlNifEnv* env, ERL_NIF_TERM* input, std::vector<uint8_t>* ret) {
+encode_boolean(ErlNifEnv* env, ERL_NIF_TERM* input, Buffer* ret) {
     bool bl;
 
     if (!enif_get_bool(env, input, &bl)) {
