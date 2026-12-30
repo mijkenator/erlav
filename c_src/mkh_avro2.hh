@@ -483,6 +483,37 @@ encode_field_or_default(SchemaItem* it,
     }
 }
 
+// Places `key` by walking si->fields_in_term_order from `cursor`, instead of
+// hashing it (#122). Small maps iterate keys in term order, so for a map
+// holding the record's fields the next key is usually the field at the
+// cursor. Fields that sort before the key are missing from the map (keys only
+// increase) and the cursor moves past them for good. Returns SIZE_MAX when
+// the key sorts before the cursor field or after every remaining one -- an
+// extra key, or a map whose keys do not come in term order (a large
+// hashmap) -- and the caller falls back to the hash lookup. A field the walk
+// stepped over is still found by that lookup, so correctness never depends
+// on iteration order; order only decides how often the walk hits.
+static inline size_t
+match_sorted_field(const SchemaItem* si, const ErlNifBinary& key, size_t& cursor) {
+    const auto& order = si->fields_in_term_order;
+    while (cursor < order.size()) {
+        const std::string& name = si->childItems[order[cursor]]->obj_name;
+        const size_t n = std::min(name.size(), key.size);
+        int cmp = memcmp(key.data, name.data(), n);
+        if (cmp == 0 && key.size != name.size()) {
+            cmp = key.size < name.size() ? -1 : 1;
+        }
+        if (cmp == 0) {
+            return order[cursor++];
+        }
+        if (cmp < 0) {
+            return SIZE_MAX;
+        }
+        cursor++;
+    }
+    return SIZE_MAX;
+}
+
 template <typename Buffer>
 int
 encoderecord(SchemaItem* si,
@@ -529,6 +560,9 @@ encoderecord(SchemaItem* si,
     ErlNifMapIterator iter;
     ERL_NIF_TERM key, val;
     ErlNifBinary key_bin;
+    // Position in si->fields_in_term_order of the next field the sorted walk
+    // expects (#122).
+    size_t cursor = 0;
     if (enif_map_iterator_create(
             env, *input, &iter, ERL_NIF_MAP_ITERATOR_HEAD)) {
         do {
@@ -538,8 +572,11 @@ encoderecord(SchemaItem* si,
             if (!enif_inspect_binary(env, key, &key_bin)) {
                 continue;
             }
-            size_t idx = si->find_field_index(
-                reinterpret_cast<const char*>(key_bin.data), key_bin.size);
+            size_t idx = match_sorted_field(si, key_bin, cursor);
+            if (idx == SIZE_MAX) {
+                idx = si->find_field_index(
+                    reinterpret_cast<const char*>(key_bin.data), key_bin.size);
+            }
             if (idx != SIZE_MAX) {
                 found[idx] = val;
                 present[idx] = 1;

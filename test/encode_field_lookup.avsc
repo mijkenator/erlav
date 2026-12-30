@@ -1,0 +1,18 @@
+{"type": "record", "name": "FieldLookup", "namespace": "erlav.test",
+  "fields": [
+      {"name": "zeta", "type": "int"},
+      {"name": "beta", "type": "string"},
+      {"name": "Alpha", "type": "long"},
+      {"name": "alpha", "type": "long"},
+      {"name": "al", "type": "boolean"},
+      {"name": "a", "type": "double"},
+      {"name": "opt1", "type": ["null", "string"], "default": null},
+      {"name": "opt2", "type": ["null", "int"], "default": null},
+      {"name": "mid", "type": ["null", "long"], "default": null},
+      {"name": "inner", "type": {"type": "record", "name": "Inner", "fields": [
+          {"name": "y", "type": "int"},
+          {"name": "x", "type": "string"},
+          {"name": "xx", "type": "int"},
+          {"name": "w", "type": ["null", "int"], "default": null}]}}
+  ]
+}
