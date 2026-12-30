@@ -1,0 +1,17 @@
+{"type": "record", "name": "KeyOrder", "namespace": "erlav.test",
+  "fields": [
+      {"name": "zeta", "type": "int"},
+      {"name": "beta", "type": "string"},
+      {"name": "nothing", "type": "null"},
+      {"name": "Alpha", "type": "long"},
+      {"name": "alpha", "type": "long"},
+      {"name": "al", "type": "boolean"},
+      {"name": "inner", "type": {"type": "record", "name": "Inner", "fields": [
+          {"name": "y", "type": "int"},
+          {"name": "x", "type": "string"},
+          {"name": "xx", "type": "int"}]}},
+      {"name": "maybe", "type": ["null", "Inner"]},
+      {"name": "list", "type": {"type": "array", "items": "Inner"}},
+      {"name": "a", "type": "double"}
+  ]
+}

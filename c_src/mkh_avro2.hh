@@ -1040,6 +1040,7 @@ read_schema(std::string schemaName, bool use_negative_block_count, bool decode_s
     si = new SchemaItem(data["name"], data["fields"], 3);
     si->init_keys();
     si->compute_wire_sizes();
+    si->compute_decode_key_slots();
     si->set_negative_block_count(use_negative_block_count);
     si->decode_sub_binaries = decode_sub_binaries;
     return si;
