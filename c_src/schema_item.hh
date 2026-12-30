@@ -6,7 +6,6 @@
 #include <string_view>
 #include <cstdint>
 #include <functional>
-#include <iostream>
 #include <erl_nif.h>
 #include "include/json.hpp"
 
@@ -345,8 +344,6 @@ struct SchemaItem {
             } else if (otype["type"].is_object() &&
                        otype["type"].contains("type") &&
                        otype["type"]["type"] == "enum") {
-                std::cout << "ENUM"
-                          << "\r\n";
                 intsi =
                     new SchemaItem(otype["name"], otype["type"]["symbols"], 5);
             } else if (otype["type"].is_object() &&
