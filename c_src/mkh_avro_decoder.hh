@@ -51,7 +51,6 @@ ERL_NIF_TERM decode_boolean(ErlNifEnv* env, uint8_t*& it, const uint8_t* end);
 
 ERL_NIF_TERM decode_scalar(ErlNifEnv*, int , std::vector<uint8_t>::iterator&, std::vector<uint8_t>::iterator);
 ERL_NIF_TERM decode_scalar(ErlNifEnv*, int , uint8_t*&, const DecodeCtx&);
-ERL_NIF_TERM decode_nullable_scalar(ErlNifEnv*, int, uint8_t*&, const DecodeCtx&);
 ERL_NIF_TERM decode_union(ErlNifEnv*, SchemaItem*, uint8_t*&, const DecodeCtx&);
 ERL_NIF_TERM decodevalue(ErlNifEnv*, SchemaItem*, uint8_t*&, const DecodeCtx&);
 ERL_NIF_TERM decode_array(ErlNifEnv*, SchemaItem*, uint8_t*&, const DecodeCtx&);

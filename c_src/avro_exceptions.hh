@@ -35,6 +35,15 @@ private:
         "Error message: " + message + " code: " + std::to_string(code);
 };
 
+// Every switch over SchemaItem::obj_type covers 0-6, the only values the schema
+// parser leaves behind (erlav_init rejects the rest), so a `default:` there is
+// unreachable. If it is ever reached the schema tree is corrupt: fail the call
+// with an error instead of returning a bogus success or term.
+[[noreturn]] inline void throw_unknown_obj_type(const char* where, int obj_type) {
+    throw AvroException(std::string(where) + ": unknown schema type " +
+                        std::to_string(obj_type), 9991);
+}
+
 } // namespace mkh_avro
 
 #endif // AVRO_EXCEPTIONS_H
