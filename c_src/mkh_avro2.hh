@@ -76,7 +76,7 @@ public:
 
 extern const std::vector<std::string> scalars;
 
-SchemaItem* read_schema(std::string, bool use_negative_block_count = false, bool decode_sub_binaries = false);
+SchemaItem* read_schema(std::string, bool use_negative_block_count = false, bool decode_sub_binaries = false, bool decode_chunked_strings = false);
 ERL_NIF_TERM encode(ErlNifEnv*, SchemaItem*, const ERL_NIF_TERM*);
 template <typename Buffer>
 int encodevalue(SchemaItem*, ErlNifEnv*, ERL_NIF_TERM*, Buffer*);
@@ -1032,7 +1032,7 @@ resolve_user_types(json& data) {
 }
 
 SchemaItem*
-read_schema(std::string schemaName, bool use_negative_block_count, bool decode_sub_binaries) {
+read_schema(std::string schemaName, bool use_negative_block_count, bool decode_sub_binaries, bool decode_chunked_strings) {
     SchemaItem* si;
     std::ifstream f(schemaName);
     json data = json::parse(f);
@@ -1042,6 +1042,7 @@ read_schema(std::string schemaName, bool use_negative_block_count, bool decode_s
     si->compute_wire_sizes();
     si->set_negative_block_count(use_negative_block_count);
     si->decode_sub_binaries = decode_sub_binaries;
+    si->decode_chunked_strings = decode_chunked_strings;
     return si;
 }
 

@@ -141,9 +141,51 @@ a long-lived process state), either leave this option off or copy what you keep
 with `binary:copy/1`. (`erlavro`'s decoder behaves like the option: it returns
 sub-binaries.) It is off by default for this reason.
 
+### Decoding long strings into shared chunks: `decode_chunked_strings`
+
+`decode_chunked_strings` sits between the default and `decode_sub_binaries`.
+Strings and `bytes` values of 65 bytes up to 32 KiB are still copied, but into
+*chunk* binaries shared by one `erlav_decode_fast/2` call. Each result is a
+sub-binary of its chunk. That costs one allocation per chunk instead of one per
+string:
+
+```erlang
+SchemaId = erlav_nif:erlav_init(<<"priv/tschema2.avsc">>, [decode_chunked_strings]),
+Decoded = erlav_nif:erlav_decode_fast(SchemaId, Binary)
+```
+
+Time per `erlav_decode_fast/2` call, in microseconds. Inputs were written by
+`erlavro`, with `+S 1:1`, median of 5 passes, two runs:
+
+| Workload | Default | `decode_chunked_strings` | `decode_sub_binaries` |
+|---|---|---|---|
+| `array<string>`, 100 x 136 B (macOS) | 21.8 | 7.7-8.0 | 7.1-7.7 |
+| `map<string>`, 100 x (28 B, 136 B) (macOS) | 36.5-38.3 | 22.3-26.2 | 21.7-24.0 |
+| OpenRTB small (macOS) | 78-82 | 51-54 | 56-58 |
+| OpenRTB large (macOS) | 202-210 | 141-147 | 141-157 |
+| `array<string>`, 100 x 136 B (Linux) | 19.8-19.9 | 5.6-5.8 | 4.9-5.0 |
+| OpenRTB small (Linux) | 78-80 | 39-40 | 39-40 |
+| OpenRTB large (Linux) | 142-145 | 91-94 | 89-92 |
+
+It is about as fast as `decode_sub_binaries`, at a much smaller memory cost.
+
+**The trade-off: memory, bounded.** A decoded string keeps its *chunk* alive,
+not the input. A chunk is at most 64 KiB, and never larger than the part of the
+input that was left when the chunk was started. If you keep one 136-byte string
+out of a 1.4 MB message, the process holds 64 KiB, not 1.4 MB as with
+`decode_sub_binaries`. Small messages are cheaper still: from a 14 KB message
+you hold at most 14 KB. Strings under 65 bytes are unaffected (heap copies).
+Strings over 32 KiB get their own binary, so they pin only their own bytes.
+
+If you keep decoded strings long-term, the default (exact copies) or
+`binary:copy/1` on what you keep is still the safest choice. If both options are
+given, `decode_sub_binaries` wins. Projections (`erlav_decode_projected/2`)
+always copy.
+
 Options are part of a schema's identity: the same file initialised with
-different options gets a different `SchemaId`. `decode_sub_binaries` affects
-`erlav_decode_fast/2` only; the legacy `erlav_decode/2` does not decode strings.
+different options gets a different `SchemaId`. `decode_sub_binaries` and
+`decode_chunked_strings` affect `erlav_decode_fast/2` only; the legacy
+`erlav_decode/2` does not decode strings.
 
 ### Decoding only some fields: `erlav_projection` / `erlav_decode_projected`
 
@@ -355,8 +397,9 @@ How to read this:
   skipped fields are checked as far as skipping them needs (a bad length, a
   truncated value), not fully.
 - Strings and `bytes` are always copied, even if the schema was initialised with
-  `decode_sub_binaries`: a projection usually keeps a few fields of a large
-  message, and a sub-binary would keep the whole input alive for them.
+  `decode_sub_binaries` or `decode_chunked_strings`: a projection usually keeps
+  a few fields of a large message, and a sub-binary would keep the whole input
+  (or a whole chunk) alive for them.
 - A schema the full decoder cannot decode, such as an array whose `items` is a
   bare `"array"` with no item type, fails with `{error, _, 17}` instead of
   returning a value read from the wrong offset.

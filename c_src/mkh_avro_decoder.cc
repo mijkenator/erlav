@@ -1,5 +1,6 @@
 #include "mkh_avro_decoder.hh"
 
+#include <algorithm>
 #include <climits>
 
 
@@ -590,6 +591,13 @@ ERL_NIF_TERM decode_boolean(ErlNifEnv* env, uint8_t*& it, const uint8_t* end) {
 // heap binary is cheaper than a sub-binary reference, and copying is faster.
 static constexpr uint64_t SUB_BINARY_MIN_LEN = 65;
 
+// Largest chunk `decode_chunked_strings` allocates (#117). Strings longer than
+// half of it get their own binary, so a chunk is never mostly one string.
+// 16 KiB and 64 KiB measured alike on OpenRTB and array/map<string>; capping a
+// chunk at the remaining input is what kept small fixed chunks from being
+// erratic.
+static constexpr size_t CHUNKED_STRINGS_MAX = 64 * 1024;
+
 ERL_NIF_TERM decode_string(ErlNifEnv* env, uint8_t*& it, const DecodeCtx& ctx) {
     ERL_NIF_TERM str_ret;
 
@@ -610,6 +618,30 @@ ERL_NIF_TERM decode_string(ErlNifEnv* env, uint8_t*& it, const DecodeCtx& ctx) {
                                        static_cast<size_t>(it - ctx.base),
                                        static_cast<size_t>(len));
         it += len;
+        return str_ret;
+    }
+
+    // Opt-in (#117): copy into a chunk binary shared by the strings of this
+    // decode call and return a sub-binary of it -- one allocation per chunk
+    // instead of one refc binary per string. A kept string pins its chunk
+    // (at most CHUNKED_STRINGS_MAX bytes, and never more than the input that
+    // was left when the chunk was started), not the whole input.
+    if (ctx.chunked_strings && static_cast<uint64_t>(len) >= SUB_BINARY_MIN_LEN &&
+        static_cast<uint64_t>(len) <= CHUNKED_STRINGS_MAX / 2) {
+        const size_t n = static_cast<size_t>(len);
+        if (ctx.chunk_size - ctx.chunk_used < n) {
+            // `it` is at the string's first byte, so the remaining input
+            // (this string included) bounds every string still to come.
+            const size_t size = std::min(CHUNKED_STRINGS_MAX,
+                                         static_cast<size_t>(ctx.end - it));
+            ctx.chunk_data = enif_make_new_binary(env, size, &ctx.chunk);
+            ctx.chunk_size = size;
+            ctx.chunk_used = 0;
+        }
+        memcpy(ctx.chunk_data + ctx.chunk_used, it, n);
+        str_ret = enif_make_sub_binary(env, ctx.chunk, ctx.chunk_used, n);
+        ctx.chunk_used += n;
+        it += n;
         return str_ret;
     }
 

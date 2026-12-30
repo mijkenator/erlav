@@ -26,6 +26,14 @@ struct DecodeCtx {
     const uint8_t* base;       // first input byte (offsets for sub-binaries)
     ERL_NIF_TERM input;        // the input binary term, for enif_make_sub_binary
     bool sub_binaries;         // erlav_init/2 `decode_sub_binaries` (#74)
+    bool chunked_strings = false; // erlav_init/2 `decode_chunked_strings` (#117)
+    // Per-call state for chunked_strings: the chunk binary being filled, its
+    // data, the bytes used and its size. Mutable because the context is
+    // passed by const& through the whole decode; it lives for one NIF call.
+    mutable ERL_NIF_TERM chunk = 0;
+    mutable unsigned char* chunk_data = nullptr;
+    mutable size_t chunk_used = 0;
+    mutable size_t chunk_size = 0;
 };
 
 int64_t decodeZigzag64(uint64_t) noexcept;

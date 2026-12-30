@@ -18,7 +18,7 @@ using json = nlohmann::json;
 
 std::map<int, mkh_avro2::SchemaItem*> erlav_encoders_map;
 // Each distinct set of schema options has its own id.
-std::map<std::tuple<std::string, bool, bool, size_t>, int> erlav_schema_map;
+std::map<std::tuple<std::string, bool, bool, bool, size_t>, int> erlav_schema_map;
 
 // Guards both global maps above. BEAM schedulers can call erlav_init/1
 // concurrently from different threads (nothing in OTP serializes NIF calls
@@ -58,7 +58,7 @@ make_error_tuple(ErlNifEnv* env, const std::string& msg, int code) {
 
 // Shared body for erlav_init/1 and erlav_init/2.
 ERL_NIF_TERM
-erlav_init_impl(ErlNifEnv* env, ERL_NIF_TERM filename_term, bool use_negative_block_count, bool decode_sub_binaries, size_t encoder_binary_capacity) {
+erlav_init_impl(ErlNifEnv* env, ERL_NIF_TERM filename_term, bool use_negative_block_count, bool decode_sub_binaries, bool decode_chunked_strings, size_t encoder_binary_capacity) {
     ErlNifBinary sbin;
     std::string filename;
     int ret;
@@ -72,7 +72,7 @@ erlav_init_impl(ErlNifEnv* env, ERL_NIF_TERM filename_term, bool use_negative_bl
         return make_error_tuple(env, "erlav_init: argument is not a binary", 100);
     }
     filename.assign((const char*) sbin.data, sbin.size);
-    auto key = std::make_tuple(filename, use_negative_block_count, decode_sub_binaries, encoder_binary_capacity);
+    auto key = std::make_tuple(filename, use_negative_block_count, decode_sub_binaries, decode_chunked_strings, encoder_binary_capacity);
 
     std::unique_lock<std::shared_mutex> lock(erlav_schema_mutex);
 
@@ -92,7 +92,7 @@ erlav_init_impl(ErlNifEnv* env, ERL_NIF_TERM filename_term, bool use_negative_bl
     // scheduler) and can crash the whole VM, not just fail this call.
     try {
         ret = static_cast<int>(erlav_schema_map.size()) + 1;
-        auto* schema = mkh_avro2::read_schema(filename, use_negative_block_count, decode_sub_binaries);
+        auto* schema = mkh_avro2::read_schema(filename, use_negative_block_count, decode_sub_binaries, decode_chunked_strings);
         schema->encoder_binary_capacity = encoder_binary_capacity;
         // Only register the new id once parsing has fully succeeded --
         // registering `key` first and filling in erlav_encoders_map after
@@ -120,7 +120,7 @@ erlav_init_impl(ErlNifEnv* env, ERL_NIF_TERM filename_term, bool use_negative_bl
 
 ERL_NIF_TERM
 erlav_init_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]) {
-    return erlav_init_impl(env, argv[0], false, false, 0);
+    return erlav_init_impl(env, argv[0], false, false, false, 0);
 }
 
 // erlav_init/2 -- argv[1] is an options list. `use_negative_block_count`
@@ -129,7 +129,9 @@ erlav_init_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]) {
 // form instead of the default plain positive count (see #15 -- this is the
 // form erlavro's own encoder emits for essentially every array/map). The
 // atom `decode_sub_binaries` makes erlav_decode_fast/2 return strings/bytes
-// of 65+ bytes as sub-binaries of the input (see #74). The tuple
+// of 65+ bytes as sub-binaries of the input (see #74). The atom
+// `decode_chunked_strings` makes it copy them into chunk binaries shared
+// within one call instead of one binary each (see #117). The tuple
 // {encoder_buffer, {binary, Capacity}} selects a request-owned binary buffer.
 ERL_NIF_TERM
 erlav_init_nif2(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]) {
@@ -137,6 +139,7 @@ erlav_init_nif2(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]) {
     ERL_NIF_TERM head;
     bool use_negative_block_count = false;
     bool decode_sub_binaries = false;
+    bool decode_chunked_strings = false;
     size_t encoder_binary_capacity = 0;
     bool seen_encoder_buffer = false;
 
@@ -170,12 +173,15 @@ erlav_init_nif2(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]) {
         } else if (enif_get_atom(env, head, atom, sizeof(atom), ERL_NIF_LATIN1) &&
                    std::strcmp(atom, "decode_sub_binaries") == 0) {
             decode_sub_binaries = true;
+        } else if (enif_get_atom(env, head, atom, sizeof(atom), ERL_NIF_LATIN1) &&
+                   std::strcmp(atom, "decode_chunked_strings") == 0) {
+            decode_chunked_strings = true;
         }
     }
 
     if (!enif_is_empty_list(env, list)) return enif_make_badarg(env);
 
-    return erlav_init_impl(env, argv[0], use_negative_block_count, decode_sub_binaries, encoder_binary_capacity);
+    return erlav_init_impl(env, argv[0], use_negative_block_count, decode_sub_binaries, decode_chunked_strings, encoder_binary_capacity);
 }
 
 ERL_NIF_TERM
@@ -295,8 +301,11 @@ erlav_decode_nif_fast(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]) {
     uint8_t* p = sbin.data;
 
     mkh_avro2::reset_decode_budget();
+    // decode_sub_binaries wins over decode_chunked_strings: decode_string
+    // checks it first.
     const mkh_avro2::DecodeCtx ctx{sbin.data + sbin.size, sbin.data, argv[1],
-                                   schema->decode_sub_binaries};
+                                   schema->decode_sub_binaries,
+                                   schema->decode_chunked_strings};
     try {
         ret_map = mkh_avro2::decode(env, schema, p, ctx);
     } catch (mkh_avro::AvroException const& ae) {
@@ -407,8 +416,9 @@ erlav_decode_projected_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]) 
     uint8_t* p = sbin.data;
     mkh_avro2::reset_decode_budget();
     // Strings are always copied, even for a schema initialised with
-    // decode_sub_binaries: a projection typically keeps a few fields out of a
-    // large message, and a sub-binary would pin the whole input for them.
+    // decode_sub_binaries or decode_chunked_strings: a projection typically
+    // keeps a few fields out of a large message, and a sub-binary would pin
+    // the whole input (or a whole chunk) for them.
     const mkh_avro2::DecodeCtx ctx{sbin.data + sbin.size, sbin.data, argv[1], false};
     try {
         return mkh_avro2::project(env, entry.schema, entry.projection, p, ctx);
