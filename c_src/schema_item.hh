@@ -6,6 +6,8 @@
 #include <string_view>
 #include <cstdint>
 #include <functional>
+#include <algorithm>
+#include <numeric>
 #include <iostream>
 #include <erl_nif.h>
 #include "include/json.hpp"
@@ -107,6 +109,14 @@ struct SchemaItem {
     // previous nfields separate enif_get_map_value scans (each an
     // independent O(map_size) walk of Erlang's flatmap representation).
     NameIndexMap field_index_by_name;
+
+    // A record's field indexes ordered by field name in Erlang term order
+    // (binaries compare bytewise, as std::string's operator< does). Small
+    // input maps (flatmaps, up to 32 keys) iterate their keys in that same
+    // order, so encoderecord walks the two side by side and needs a
+    // field_index_by_name hash lookup only for keys the walk cannot place
+    // (#122). Built once with cached_keys in init_keys_with_env.
+    std::vector<uint32_t> fields_in_term_order;
 
     // Returns the index of the field named by the `len` bytes at `name`, or
     // SIZE_MAX if there is no such field. Allocation-free when
@@ -245,6 +255,12 @@ struct SchemaItem {
     // Internal recursive function that uses a shared environment
     void init_keys_with_env(ErlNifEnv* shared_env) {
         if (obj_type == 3 && !childItems.empty()) {
+            fields_in_term_order.resize(childItems.size());
+            std::iota(fields_in_term_order.begin(), fields_in_term_order.end(), 0);
+            std::sort(fields_in_term_order.begin(), fields_in_term_order.end(),
+                      [this](uint32_t a, uint32_t b) {
+                          return childItems[a]->obj_name < childItems[b]->obj_name;
+                      });
             cached_keys.resize(childItems.size());
             field_index_by_name.reserve(childItems.size());
             for (size_t i = 0; i < childItems.size(); i++) {
