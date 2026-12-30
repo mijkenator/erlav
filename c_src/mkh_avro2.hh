@@ -556,6 +556,72 @@ encoderecord(SchemaItem* si,
     return 0;
 }
 
+// array<int>/array<long> in one pass (#121): read and varint-encode each
+// element while walking the list. The general path below first collects the
+// element terms (StackOrHeapBuffer::push_back per element) and then reads
+// them back in a second loop; for integer arrays -- the bulk of OpenRTB-like
+// records -- that collection pass was the largest single cost.
+//
+// Varints go into a flat scratch buffer through a raw pointer (one capacity
+// check per element, no per-element vector::insert -- see #16/#17) and are
+// appended to `ret` in one insert once the element count, which Avro writes
+// first, is known. The bytes are identical to the general path's for both
+// block-count forms.
+template <typename Buffer>
+static int
+encode_int_array(SchemaItem* si, ErlNifEnv* env, ERL_NIF_TERM list, Buffer* ret) {
+    // 3840 = 384 elements * 10 bytes, the general path's stack budget.
+    constexpr size_t STACK_BYTES = 3840;
+    constexpr size_t MAX_VARINT = 10;
+    uint8_t stack_bytes[STACK_BYTES];
+    std::vector<uint8_t> heap_bytes;
+    uint8_t* buf = stack_bytes;
+    size_t cap = STACK_BYTES;
+    size_t used = 0;
+    size_t len = 0;
+    const bool is_long = si->scalar_type == 1;
+    ERL_NIF_TERM elem;
+    while (enif_get_list_cell(env, list, &elem, &list)) {
+        if (cap - used < MAX_VARINT) {
+            heap_bytes.resize(cap * 2);
+            if (buf == stack_bytes) {
+                memcpy(heap_bytes.data(), stack_bytes, used);
+            }
+            buf = heap_bytes.data();
+            cap = heap_bytes.size();
+        }
+        if (is_long) {
+            long i64;
+            if (!enif_get_int64(env, elem, &i64)) {
+                return 8; // encode scalar failed
+            }
+            used += encodeInt64Raw(i64, buf + used);
+        } else {
+            int32_t i32;
+            if (!enif_get_int(env, elem, &i32)) {
+                return 8; // encode scalar failed
+            }
+            used += encodeInt32Raw(i32, buf + used);
+        }
+        len++;
+    }
+    // An empty array is a single 0 byte in both block-count forms.
+    if (len == 0) {
+        ret->push_back(0);
+        return 0;
+    }
+    if (si->use_negative_block_count) {
+        // Negative count followed by the block's byte length (#15).
+        encode_long_fast(env, -static_cast<int64_t>(len), ret);
+        encode_long_fast(env, static_cast<int64_t>(used), ret);
+    } else {
+        encode_long_fast(env, static_cast<int64_t>(len), ret);
+    }
+    ret->insert(ret->end(), buf, buf + used);
+    ret->push_back(0);
+    return 0;
+}
+
 template <typename Buffer>
 int
 encodearray(SchemaItem* si,
@@ -563,6 +629,10 @@ encodearray(SchemaItem* si,
             ERL_NIF_TERM* val,
             Buffer* ret) {
     ERL_NIF_TERM elem;
+    if (!si->has_child_items && (si->scalar_type == 0 || si->scalar_type == 1) &&
+        enif_is_list(env, *val)) {
+        return encode_int_array(si, env, *val, ret);
+    }
     if (enif_is_list(env, *val)) {
         // Single-pass list traversal: collect element handles into a
         // stack-local buffer (covers arrays up to 384 elements without
@@ -603,46 +673,12 @@ encodearray(SchemaItem* si,
             // lockstep with obj_field (see schema_item.hh) -- read it
             // directly instead of re-scanning the scalars table on every
             // array encode.
+            // array<int>/array<long> never get here: encode_int_array
+            // handles them in a single pass (#121).
             auto st = si->scalar_type;
-            if (st == 0 || st == 1) {
-                // Fast path for array<int>/array<long>: encoding each
-                // element via encodescalar()->encode_int/long() means a
-                // separate vector::insert per element -- every call rechecks
-                // capacity and can trigger a memmove. Profiling showed that
-                // insert/memmove overhead (not the varint/zigzag math)
-                // dominates this loop. Instead, write the whole run of
-                // varints into a flat scratch buffer via raw pointer
-                // (no per-element bounds checks), then append it to `ret`
-                // in a single insert -- one capacity check, one potential
-                // reallocation/memmove for the entire array.
-                const size_t max_bytes = (st == 1) ? 10 : 5;
-                // 3840 = 384 (element cap) * 10 (max varint bytes)
-                StackOrHeapBuffer<uint8_t, 3840> scratch_buf;
-                uint8_t* scratch = scratch_buf.acquire(len * max_bytes);
-                uint8_t* out = scratch;
-                if (st == 1) {
-                    long i64;
-                    for (size_t i = 0; i < len; i++) {
-                        if (!enif_get_int64(env, elems[i], &i64)) {
-                            return 8; // encode scalar failed
-                        }
-                        out += encodeInt64Raw(i64, out);
-                    }
-                } else {
-                    int32_t i32;
-                    for (size_t i = 0; i < len; i++) {
-                        if (!enif_get_int(env, elems[i], &i32)) {
-                            return 8; // encode scalar failed
-                        }
-                        out += encodeInt32Raw(i32, out);
-                    }
-                }
-                target->insert(target->end(), scratch, out);
-            } else {
-                for (size_t i = 0; i < len; i++) {
-                    if(encodescalar(st, env, &elems[i], target) > 0) {
-                        return 8; // encode scalar failed
-                    }
+            for (size_t i = 0; i < len; i++) {
+                if(encodescalar(st, env, &elems[i], target) > 0) {
+                    return 8; // encode scalar failed
                 }
             }
         } else if (si->has_child_items && si->array_type == 1) {
