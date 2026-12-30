@@ -217,9 +217,8 @@ ERL_NIF_TERM decodevalue(ErlNifEnv* env, SchemaItem* si, uint8_t*& it, const Dec
         case 6: // fixed
             return decode_fixed(env, si, it, ctx);
         default:
-            break;
+            mkh_avro::throw_unknown_obj_type("decodevalue", si->obj_type);
     }
-    return 0;
 }
 
 ERL_NIF_TERM decode_record(ErlNifEnv* env, SchemaItem * si, uint8_t*& it, const DecodeCtx& ctx) {
@@ -552,19 +551,6 @@ ERL_NIF_TERM decode_union(ErlNifEnv* env, SchemaItem * si, uint8_t*& it, const D
         return decode_scalar(env, child->scalar_type, it, ctx);
     }
     return decodevalue(env, child, it, ctx);
-}
-
-ERL_NIF_TERM decode_nullable_scalar(ErlNifEnv* env, int sctype, uint8_t*& it, const DecodeCtx& ctx) {
-    if (it >= ctx.end) {
-        throw mkh_avro::AvroException(TRUNCATED_MSG, TRUNCATED_CODE);
-    }
-    auto union_byte = *it;
-    it++;
-    if(union_byte == 0){
-        return atom_undefined(env); 
-    } else {
-        return decode_scalar(env, sctype, it, ctx);
-    }
 }
 
 ERL_NIF_TERM decode_scalar(ErlNifEnv* env, int sctype, uint8_t*& it, const DecodeCtx& ctx) {
@@ -951,7 +937,7 @@ void skipvalue(SchemaItem* si, uint8_t*& it, const DecodeCtx& ctx) {
             skip_bytes(it, ctx, static_cast<uint64_t>(si->fixed_size));
             break;
         default:
-            break; // decodevalue returns without consuming for these
+            mkh_avro::throw_unknown_obj_type("skipvalue", si->obj_type);
     }
 }
 

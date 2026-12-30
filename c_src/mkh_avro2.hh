@@ -123,7 +123,6 @@ int encode_fixed(SchemaItem* si,
                   ERL_NIF_TERM*,
                   Buffer*);
 size_t encodeInt32(int32_t, std::array<uint8_t, 5>& output) noexcept;
-size_t encodeVarint(int64_t, std::array<uint8_t, 10>& output) noexcept;
 size_t encodeVarint(int64_t, std::vector<uint8_t>&) noexcept;
 size_t encodeInt64Raw(int64_t, uint8_t* output) noexcept;
 size_t encodeInt32Raw(int32_t, uint8_t* output) noexcept;
@@ -195,9 +194,8 @@ encodevalue(SchemaItem* si,
         case 6:
             return encode_fixed(si, env, val, ret);
         default:
-            std::cout << "ENCODE VALUE!!!\n\r";
+            mkh_avro::throw_unknown_obj_type("encodevalue", si->obj_type);
     }
-    return 0;
 }
 
 template <typename Buffer>
@@ -1097,21 +1095,6 @@ encodeInt64Raw(int64_t input, uint8_t* output) noexcept {
 size_t
 encodeInt64(int64_t input, std::array<uint8_t, 10>& output) noexcept {
     return encodeInt64Raw(input, output.data());
-}
-
-size_t
-encodeVarint(int64_t val, std::array<uint8_t, 10>& output) noexcept {
-    // put values in an array of bytes with variable length encoding
-    const int mask = 0x7F;
-    auto v = val & mask;
-    size_t bytesOut = 0;
-    while (val >>= 7) {
-        output[bytesOut++] = (v | 0x80);
-        v = val & mask;
-    }
-
-    output[bytesOut++] = v;
-    return bytesOut;
 }
 
 size_t

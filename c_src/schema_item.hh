@@ -170,8 +170,7 @@ struct SchemaItem {
             case 6:
                 min_wire_size = fixed_size > 0 ? static_cast<size_t>(fixed_size) : 0;
                 break;
-            default:
-                min_wire_size = 0;
+            // No default: an unset (-1) or unknown obj_type keeps the initial 0.
         }
         if (obj_type == 2) {
             if (!has_child_items) {
