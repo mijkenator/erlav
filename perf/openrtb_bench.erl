@@ -129,8 +129,34 @@ suite(Num) ->
               {"binary buffer (hint=median)", [{encoder_buffer, {binary, Median}}]},
               {"negative + binary buffer",
                [use_negative_block_count, {encoder_buffer, {binary, Median}}]}]),
+        sweep(Schema, Terms, Median),
         concurrent(Schema, Terms)
     end, ?CASES).
+
+%% erlav-only comparison of the vector buffer with binary buffers of
+%% different capacity hints: speed plus retained bytes per result
+%% (binary:referenced_byte_size/1, i.e. what each returned binary keeps alive).
+sweep(Schema, Terms, Median) ->
+    Hints = lists:usort([64, max(1, Median div 4), Median, Median * 4, 1048576]),
+    io:format(" buffer/hint sweep (erlav only):~n"),
+    lists:foreach(fun({Label, Opts}) ->
+        {Us, Retained} = isolated(fun() -> sweep_one(Schema, Terms, Opts) end),
+        io:format("  ~-22s ~8.2f us/op, retained bytes median/max=~p/~p~n",
+                  [Label, Us, middle(Retained), lists:last(Retained)])
+    end, [{"vector (default)", []}
+          | [{io_lib:format("binary hint=~p", [H]), [{encoder_buffer, {binary, H}}]}
+             || H <- Hints]]).
+
+sweep_one(Schema, Terms, Opts) ->
+    Id = erlav_nif:erlav_init(list_to_binary(Schema), Opts),
+    F = fun(T) -> true = is_binary(erlav_nif:erlav_encode(Id, T)) end,
+    Encoded = [erlav_nif:erlav_encode(Id, T) || T <- Terms],
+    Retained = lists:sort([binary:referenced_byte_size(B) || B <- Encoded]),
+    time(F, Terms),
+    Runs = [time(F, Terms) || _ <- lists:seq(1, ?RUNS)],
+    {median(Runs) / length(Terms), Retained}.
+
+middle(Sorted) -> lists:nth((length(Sorted) + 1) div 2, Sorted).
 
 %% Callers run in parallel; wall time over the total number of encodes.
 concurrent(Schema, Terms) ->
