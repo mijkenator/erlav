@@ -401,29 +401,76 @@ encoder with `erlav_encode/2`; `decode_*` rows compare erlavro's decoder with
 (`ci/perf_check.sh`) runs the whole table and fails if any speedup drops below
 a floor or any `Equal` is false.
 
-Numbers below are one run on one machine ( Linux x86_64 container, GCC 12,
-OTP 26, 5000 iterations ) and vary a lot between runs and machines; the ratio
-is what is meaningful.
+Numbers below are the median of three runs of `erlav_perf:all_tests(5000, 50, null)`
+(the CI perf check's settings) on one machine: a Linux aarch64 container
+(Docker on Apple Silicon, 18 schedulers), GCC 14.2, OTP 29, erlav 1.36. They
+vary between runs and machines; the ratio is what is meaningful.
 
 ```bash
 
 +------------------------------+---------+--------------+--------------+----------+
 | Test                         | Equal   | Erlavro us   | Erlav us     | Speedup  |
 +------------------------------+---------+--------------+--------------+----------+
-| erlav_perf_tst2              | true    |       997.22 |        70.96 |   14.05x |
-| erlav_perf_tst3              | true    |      1697.20 |       131.53 |   12.90x |
-| map_perf_tst1                | true    |       166.72 |        20.21 |    8.25x |
-| map_perf_tst2                | true    |       227.09 |        48.91 |    4.64x |
-| array_int_perf_tst           | true    |        25.94 |         2.78 |    9.32x |
-| array_str_perf_tst           | true    |       188.75 |        34.43 |    5.48x |
-| array_map_perf_tst           | true    |       428.74 |       101.94 |    4.21x |
-| decode_perf_tst2             | true    |       682.11 |        84.32 |    8.09x |
-| decode_perf_tst3             | true    |      1430.03 |       155.26 |    9.21x |
-| decode_map_perf_tst1         | true    |        82.87 |        16.49 |    5.02x |
-| decode_map_perf_tst2         | true    |        97.85 |        34.85 |    2.81x |
-| decode_array_int_perf_tst    | true    |        43.49 |         2.62 |   16.58x |
-| decode_array_str_perf_tst    | true    |        61.37 |        19.25 |    3.19x |
-| decode_array_map_perf_tst    | true    |       213.74 |        63.51 |    3.37x |
+| erlav_perf_tst2              | true    |       264.56 |        13.28 |   19.92x |
+| erlav_perf_tst3              | true    |       225.00 |        26.34 |    8.54x |
+| map_perf_tst1                | true    |        57.91 |        19.11 |    3.03x |
+| map_perf_tst2                | true    |        44.52 |         9.39 |    4.74x |
+| array_int_perf_tst           | true    |         7.83 |         0.56 |   14.01x |
+| array_str_perf_tst           | true    |        80.22 |        10.85 |    7.39x |
+| array_map_perf_tst           | true    |      2690.06 |       987.39 |    2.72x |
+| decode_perf_tst2             | true    |       184.90 |        27.49 |    6.73x |
+| decode_perf_tst3             | true    |       398.06 |        50.26 |    7.92x |
+| decode_map_perf_tst1         | true    |        17.45 |         5.79 |    3.02x |
+| decode_map_perf_tst2         | true    |        22.47 |        11.79 |    1.91x |
+| decode_array_int_perf_tst    | true    |         8.37 |         0.76 |   11.08x |
+| decode_array_str_perf_tst    | true    |        13.89 |         7.57 |    1.83x |
+| decode_array_map_perf_tst    | true    |        47.04 |        22.63 |    2.08x |
 +------------------------------+---------+--------------+--------------+----------+
 
 ```
+
+Notes on reading the table:
+
+- The previous version of this table (OTP 26, x86_64, GCC 12) showed higher
+  ratios for some rows, e.g. `decode_array_str_perf_tst` 3.19x vs 1.83x here.
+  Both libraries got faster, but `erlavro`, being plain Erlang, gains more
+  from a newer OTP: on that row `erlavro` went from 61 to 14 us and `erlav`
+  from 19 to 7.6 us.
+- `array_map_perf_tst` builds about 300 MB of input (5000 arrays of 10 maps
+  of 20 entries with 200-byte strings), so both columns are dominated by
+  memory traffic and vary most between machines.
+- Most rows cycle through thousands of distinct terms, so they include CPU
+  cache misses on the input. Encoding a term that was just built (still in
+  cache) is about twice as fast: OpenRTB small takes about 7 us that way on
+  the same machine, against the 13 us in the table.
+
+#### OpenRTB benchmark suite
+
+`openrtb_bench:suite()` (or `suite(N)` for N records per size) runs a broader
+OpenRTB comparison: small and large records, positive and negative block
+counts, the binary encoder buffer, a sweep of buffer size hints with the
+memory each result retains, and 1, 4 and 16 concurrent callers. Inputs are
+generated from a fixed seed. Every configuration is checked for correctness
+before it is timed (erlav's output must decode to the same value as
+`erlavro`'s, and match it byte for byte in the negative block-count form),
+and the benchmark fails instead of reporting a speedup if it does not:
+
+```erlang
+openrtb_bench:suite().
+```
+
+An excerpt of its output (same machine as above):
+
+```
+small: n=500 encoded bytes min/median/max=11471/11484/11491
+ positive blocks: erlavro 124.52 us, erlav 18.48 us, speedup 6.74x
+ negative blocks: erlavro 125.22 us, erlav 19.41 us, speedup 6.45x
+ buffer/hint sweep (erlav only):
+  vector (default)          17.53 us/op, retained bytes median/max=11484/11491
+  binary hint=11484         19.71 us/op, retained bytes median/max=11484/22968
+  binary hint=1048576       19.58 us/op, retained bytes median/max=1048576/1048576
+ 16 concurrent callers: erlavro 30.69 us/op, erlav 21.78 us/op (wall/total)
+```
+
+Each timing is the median of six runs that alternate which library goes
+first; the suite also prints the individual runs.
