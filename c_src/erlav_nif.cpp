@@ -18,7 +18,7 @@ using json = nlohmann::json;
 
 std::map<int, mkh_avro2::SchemaItem*> erlav_encoders_map;
 // Each distinct set of schema options has its own id.
-std::map<std::tuple<std::string, bool, bool, size_t>, int> erlav_schema_map;
+std::map<std::tuple<std::string, bool, bool, size_t, size_t, bool>, int> erlav_schema_map;
 
 // Guards both global maps above. BEAM schedulers can call erlav_init/1
 // concurrently from different threads (nothing in OTP serializes NIF calls
@@ -43,6 +43,13 @@ find_schema(int enc_ref) {
     return it == erlav_encoders_map.end() ? nullptr : it->second;
 }
 
+// True when the current call already runs on a dirty CPU scheduler, i.e. it
+// is the rescheduled half of an enif_schedule_nif hand-off (#130).
+static inline bool
+on_dirty_cpu_scheduler() {
+    return enif_thread_type() == ERL_NIF_THR_DIRTY_CPU_SCHEDULER;
+}
+
 // Builds the {error, Msg, Code} tuple shared by every failure path in this
 // file -- erlav_init_nif and erlav_encode_nif both need the exact same
 // shape, so callers on the Erlang side can branch on one consistent
@@ -58,7 +65,8 @@ make_error_tuple(ErlNifEnv* env, const std::string& msg, int code) {
 
 // Shared body for erlav_init/1 and erlav_init/2.
 ERL_NIF_TERM
-erlav_init_impl(ErlNifEnv* env, ERL_NIF_TERM filename_term, bool use_negative_block_count, bool decode_sub_binaries, size_t encoder_binary_capacity) {
+erlav_init_impl(ErlNifEnv* env, ERL_NIF_TERM filename_term, bool use_negative_block_count, bool decode_sub_binaries, size_t encoder_binary_capacity,
+                size_t dirty_decode_min_bytes = SIZE_MAX, bool dirty_encode = false) {
     ErlNifBinary sbin;
     std::string filename;
     int ret;
@@ -72,7 +80,8 @@ erlav_init_impl(ErlNifEnv* env, ERL_NIF_TERM filename_term, bool use_negative_bl
         return make_error_tuple(env, "erlav_init: argument is not a binary", 100);
     }
     filename.assign((const char*) sbin.data, sbin.size);
-    auto key = std::make_tuple(filename, use_negative_block_count, decode_sub_binaries, encoder_binary_capacity);
+    auto key = std::make_tuple(filename, use_negative_block_count, decode_sub_binaries, encoder_binary_capacity,
+                               dirty_decode_min_bytes, dirty_encode);
 
     std::unique_lock<std::shared_mutex> lock(erlav_schema_mutex);
 
@@ -94,6 +103,8 @@ erlav_init_impl(ErlNifEnv* env, ERL_NIF_TERM filename_term, bool use_negative_bl
         ret = static_cast<int>(erlav_schema_map.size()) + 1;
         auto* schema = mkh_avro2::read_schema(filename, use_negative_block_count, decode_sub_binaries);
         schema->encoder_binary_capacity = encoder_binary_capacity;
+        schema->dirty_decode_min_bytes = dirty_decode_min_bytes;
+        schema->dirty_encode = dirty_encode;
         // Only register the new id once parsing has fully succeeded --
         // registering `key` first and filling in erlav_encoders_map after
         // (the previous order) meant a throw here left erlav_schema_map
@@ -131,6 +142,8 @@ erlav_init_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]) {
 // atom `decode_sub_binaries` makes erlav_decode_fast/2 return strings/bytes
 // of 65+ bytes as sub-binaries of the input (see #74). The tuple
 // {encoder_buffer, {binary, Capacity}} selects a request-owned binary buffer.
+// {dirty_decode, MinBytes} and the atom `dirty_encode` move large decodes /
+// all encodes to a dirty CPU scheduler (#130).
 ERL_NIF_TERM
 erlav_init_nif2(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]) {
     ERL_NIF_TERM list = argv[1];
@@ -139,6 +152,9 @@ erlav_init_nif2(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]) {
     bool decode_sub_binaries = false;
     size_t encoder_binary_capacity = 0;
     bool seen_encoder_buffer = false;
+    size_t dirty_decode_min_bytes = SIZE_MAX;
+    bool seen_dirty_decode = false;
+    bool dirty_encode = false;
 
     if (!enif_is_list(env, list)) {
         return enif_make_badarg(env);
@@ -164,18 +180,36 @@ erlav_init_nif2(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]) {
             seen_encoder_buffer = true;
             continue;
         }
+        if (enif_get_tuple(env, head, &arity, &tuple) && arity > 0 &&
+            enif_is_identical(tuple[0], enif_make_atom(env, "dirty_decode"))) {
+            ErlNifUInt64 min_bytes;
+            // A size beyond SIZE_MAX could never be reached; SIZE_MAX itself
+            // is the internal "off" value.
+            if (seen_dirty_decode || arity != 2 ||
+                !enif_get_uint64(env, tuple[1], &min_bytes) ||
+                min_bytes >= SIZE_MAX) {
+                return enif_make_badarg(env);
+            }
+            dirty_decode_min_bytes = static_cast<size_t>(min_bytes);
+            seen_dirty_decode = true;
+            continue;
+        }
         if (enif_get_atom(env, head, atom, sizeof(atom), ERL_NIF_LATIN1) &&
             std::strcmp(atom, "use_negative_block_count") == 0) {
             use_negative_block_count = true;
         } else if (enif_get_atom(env, head, atom, sizeof(atom), ERL_NIF_LATIN1) &&
                    std::strcmp(atom, "decode_sub_binaries") == 0) {
             decode_sub_binaries = true;
+        } else if (enif_get_atom(env, head, atom, sizeof(atom), ERL_NIF_LATIN1) &&
+                   std::strcmp(atom, "dirty_encode") == 0) {
+            dirty_encode = true;
         }
     }
 
     if (!enif_is_empty_list(env, list)) return enif_make_badarg(env);
 
-    return erlav_init_impl(env, argv[0], use_negative_block_count, decode_sub_binaries, encoder_binary_capacity);
+    return erlav_init_impl(env, argv[0], use_negative_block_count, decode_sub_binaries, encoder_binary_capacity,
+                           dirty_decode_min_bytes, dirty_encode);
 }
 
 ERL_NIF_TERM
@@ -192,6 +226,12 @@ erlav_encode_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]) {
         // silently inserts a null entry for a missing key) and crashed on
         // first dereference. Fail explicitly instead.
         return enif_make_badarg(env);
+    }
+    // `dirty_encode` (#130): run this call on a dirty CPU scheduler. The
+    // same function is re-entered there with the same arguments.
+    if (schema->dirty_encode && !on_dirty_cpu_scheduler()) {
+        return enif_schedule_nif(env, "erlav_encode", ERL_NIF_DIRTY_JOB_CPU_BOUND,
+                                 erlav_encode_nif, argc, argv);
     }
     try {
         auto ret = mkh_avro2::encode(env, schema, &argv[1]);
@@ -290,6 +330,14 @@ erlav_decode_nif_fast(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]) {
     auto* schema = find_schema(enc_ref);
     if (schema == nullptr) {
         return enif_make_badarg(env);
+    }
+
+    // `{dirty_decode, MinBytes}` (#130): large inputs move to a dirty CPU
+    // scheduler. The same function is re-entered there with the same
+    // arguments and skips this check.
+    if (sbin.size >= schema->dirty_decode_min_bytes && !on_dirty_cpu_scheduler()) {
+        return enif_schedule_nif(env, "erlav_decode_fast", ERL_NIF_DIRTY_JOB_CPU_BOUND,
+                                 erlav_decode_nif_fast, argc, argv);
     }
 
     uint8_t* p = sbin.data;
@@ -402,6 +450,12 @@ erlav_decode_projected_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]) 
             return enif_make_badarg(env);
         }
         entry = it->second;
+    }
+
+    // Same `{dirty_decode, MinBytes}` rule as erlav_decode_fast (#130).
+    if (sbin.size >= entry.schema->dirty_decode_min_bytes && !on_dirty_cpu_scheduler()) {
+        return enif_schedule_nif(env, "erlav_decode_projected", ERL_NIF_DIRTY_JOB_CPU_BOUND,
+                                 erlav_decode_projected_nif, argc, argv);
     }
 
     uint8_t* p = sbin.data;

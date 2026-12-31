@@ -89,6 +89,13 @@ erlav_decode_projected(_ProjId, _Bin) ->
 erlav_init(_A) ->
     not_loaded(?LINE).
 
+%% Options (each also makes the schema a distinct id; see the README):
+%%   use_negative_block_count     arrays/maps encode in the negative block form
+%%   decode_sub_binaries          long decoded strings are sub-binaries of the input
+%%   {encoder_buffer, {binary, N}} encode into a request-owned binary of N bytes
+%%   {dirty_decode, MinBytes}     decodes of inputs >= MinBytes run on a dirty
+%%                                CPU scheduler
+%%   dirty_encode                 every encode runs on a dirty CPU scheduler
 erlav_init(_A, _B) ->
     not_loaded(?LINE).
 

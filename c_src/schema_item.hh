@@ -217,6 +217,16 @@ struct SchemaItem {
     // capacity of the request-owned binary output buffer, in bytes.
     size_t encoder_binary_capacity = 0;
 
+    // erlav_init/2 options `{dirty_decode, MinBytes}` and `dirty_encode`
+    // (#130), set on the root SchemaItem. erlav_decode_fast/2 and
+    // erlav_decode_projected/2 move to a dirty CPU scheduler for inputs of at
+    // least dirty_decode_min_bytes (SIZE_MAX: never); every erlav_encode/2
+    // does when dirty_encode is set. Off by default: the switch costs tens of
+    // microseconds, which only pays off for calls that would otherwise hold a
+    // normal scheduler for about a millisecond or more.
+    size_t dirty_decode_min_bytes = SIZE_MAX;
+    bool dirty_encode = false;
+
     // Propagates the schema-init-time encoding choice to every node in the
     // tree (including union-member children in childItems), so
     // encodearray/encodemap can read si->use_negative_block_count directly
