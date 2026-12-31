@@ -145,6 +145,57 @@ Options are part of a schema's identity: the same file initialised with
 different options gets a different `SchemaId`. `decode_sub_binaries` affects
 `erlav_decode_fast/2` only; the legacy `erlav_decode/2` does not decode strings.
 
+### Large messages: `{dirty_decode, MinBytes}` and `dirty_encode`
+
+A NIF call runs on a normal scheduler and holds it until it returns. A call
+should take no more than about a millisecond, or the other processes on that
+scheduler wait. erlav needs about that long for roughly 1-1.5 MB to decode
+and 4-6 MB to encode, so very large messages block a scheduler for tens of
+milliseconds:
+
+| Message (`array<string>`, 100-byte items) | Encode | Decode |
+|---|---|---|
+| 1 MB | 0.3 ms | 0.7 ms |
+| 10 MB | 5.8 ms | 12 ms |
+| 50 MB | 31 ms | 73 ms |
+
+Two `erlav_init/2` options move calls to a dirty CPU scheduler instead:
+
+```erlang
+SchemaId = erlav_nif:erlav_init(<<"priv/tschema2.avsc">>,
+                                [{dirty_decode, 1048576}, dirty_encode]),
+```
+
+- `{dirty_decode, MinBytes}`: `erlav_decode_fast/2` and
+  `erlav_decode_projected/2` run on a dirty CPU scheduler when the input is at
+  least `MinBytes` bytes. Smaller inputs stay on the calling scheduler. `0`
+  means always.
+- `dirty_encode`: every `erlav_encode/2` with this schema runs on a dirty CPU
+  scheduler. The encoded size is not known until the encode is done, so this
+  is all or nothing. Use it for schemas whose messages are large.
+
+Running dirty does **not** make a call faster. It trades some latency for not
+blocking other processes. The hand-off to a dirty scheduler and back costs
+tens to hundreds of microseconds per call. Below about 1 MB that cost is a
+large share of the call, and for very large decodes the dirty call was up to
+about 20% slower on Linux. So set `MinBytes` to the size where blocking a
+normal scheduler starts to matter to you (around 1 MB, the ~1 ms mark), not
+lower.
+
+Time per call, each call in a fresh process, median of 5, `+S 4:4`, OTP 29:
+
+| Message | macOS encode (normal / dirty) | macOS decode (normal / dirty) | Linux encode (normal / dirty) | Linux decode (normal / dirty) |
+|---|---|---|---|---|
+| 268 KB | 45 / 75 us | 0.19 / 0.38 ms | 43-50 / 102-113 us | 0.18-0.19 / 0.39-0.48 ms |
+| 1.2 MB | 0.23 / 0.37 ms | 0.85-0.90 / 1.6 ms | 0.38-0.40 / 0.52-0.58 ms | 0.9-1.1 / 1.7-1.8 ms |
+| 3.0 MB | 0.5-0.65 / 0.8-0.9 ms | 3.3-3.6 / 3.5-3.6 ms | 0.6-0.7 / 1.0-1.3 ms | 3.2-3.4 / 3.9-4.6 ms |
+| 10 MB | 2.1-2.2 / 2.8-2.9 ms | 12.6-14.0 / 12.7 ms | 2.4-2.8 / 3.1 ms | 12.1-12.9 / 15.0-15.1 ms |
+| 30 MB | 6.1-6.3 / 8.2-8.8 ms | 47-48 / 40-42 ms | 7.4-7.6 / 9.5-10.2 ms | 47-53 / 52-53 ms |
+
+Results are identical either way; only where the work runs changes. Both
+options are off by default and are part of a schema's identity, like the
+other options.
+
 ### Decoding only some fields: `erlav_projection` / `erlav_decode_projected`
 
 If you read a handful of fields out of a large record, building the whole Erlang
