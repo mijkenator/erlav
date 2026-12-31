@@ -26,11 +26,11 @@ clean() {
 clean
 trap clean EXIT
 
-# The flags go in through the environment, not the make command line: the
-# Makefile appends -fPIC, the Erlang include paths and -std= to CXXFLAGS with +=,
-# and a command-line value would replace all of that. LTOFLAGS is the exception:
-# the Makefile assigns it with =, so only the command line can clear it.
-# rebar3's compile pre-hook then finds the .so up to date and leaves it alone.
+# The Makefile passes CXXFLAGS after its own -O3 defaults (#133), so the -O0
+# here is the one that counts, and it adds -fPIC, the Erlang include paths and
+# -std= itself either way. LTOFLAGS is assigned with = in the Makefile, so only
+# the command line can clear it. rebar3's compile pre-hook then finds the .so
+# up to date and leaves it alone.
 CXXFLAGS="-O0 -g --coverage -fprofile-update=atomic -Wall -include cstdint" \
 CFLAGS="-O0 -g --coverage -fprofile-update=atomic" \
 LDFLAGS="--coverage" \

@@ -23,8 +23,8 @@ jobs:
           - { os: macos-latest, cxx_std: auto }
           # GCC 13 no longer includes <cstdint> implicitly, which breaks the
           # vendored snappy in snappyer 1.2.8 (erlavro's dep). `cxxflags`
-          # is the Makefile's Linux default plus -include cstdint; it only
-          # replaces CXXFLAGS for the build, c_src/Makefile appends the rest.
+          # is the Makefile's Linux default plus -include cstdint; c_src/Makefile
+          # passes it after its own defaults and adds the required flags.
           # Forces the C++17 fallback (allocating field lookup, see #25).
           - { os: ubuntu-24.04, cxx_std: c++17, cxxflags: "-O3 -finline-functions -funroll-loops -Wall -include cstdint" }
     steps:
