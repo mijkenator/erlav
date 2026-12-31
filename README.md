@@ -14,6 +14,16 @@ Build
     $ rebar3 compile
     $ rebar3 eunit
 
+The NIF is built with `-O3` and link-time optimisation. `CXXFLAGS` and
+`LDFLAGS` from the environment are added after erlav's own flags, not
+instead of them, so they can still override a setting (for example an
+explicit `-O2`). Two optional variables:
+
+- `NATIVE_ARCH=1` tunes the code for the build machine's CPU
+  (`-march=native`). Only use it if the NIF runs on the same CPU type it was
+  built on.
+- `CXX_STD=c++17` or `CXX_STD=c++20` skips the C++ standard probe.
+
 Usage
 -----
 
