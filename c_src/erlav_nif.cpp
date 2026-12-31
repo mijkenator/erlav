@@ -13,6 +13,7 @@
 #include <erl_nif.h>
 
 #include "mkh_avro2.hh"
+#include "id_table.hh"
 
 using json = nlohmann::json;
 
@@ -32,12 +33,21 @@ std::map<std::tuple<std::string, bool, bool, size_t>, int> erlav_schema_map;
 // only block against the rare init-time write.
 static std::shared_mutex erlav_schema_mutex;
 
+// Lock-free mirror of erlav_encoders_map for the per-call lookup (#129):
+// published once per id by erlav_init, under the unique lock.
+static IdTable<mkh_avro2::SchemaItem> erlav_schema_table;
+
 // Looks up a previously-registered schema by id without ever mutating the
 // map (unlike erlav_encoders_map[enc_ref], which inserts a null entry for an
 // unknown id). Returns nullptr if enc_ref is not a valid schema id -- callers
-// must check before dereferencing.
+// must check before dereferencing. Registered ids are found in
+// erlav_schema_table without locking; only ids it does not hold (unknown ids,
+// or ids beyond IdTable::MAX_IDS) take the shared lock.
 mkh_avro2::SchemaItem*
 find_schema(int enc_ref) {
+    if (auto* schema = erlav_schema_table.find(enc_ref)) {
+        return schema;
+    }
     std::shared_lock<std::shared_mutex> lock(erlav_schema_mutex);
     auto it = erlav_encoders_map.find(enc_ref);
     return it == erlav_encoders_map.end() ? nullptr : it->second;
@@ -103,6 +113,9 @@ erlav_init_impl(ErlNifEnv* env, ERL_NIF_TERM filename_term, bool use_negative_bl
         // disk is fixed).
         erlav_schema_map[key] = ret;
         erlav_encoders_map[ret] = schema;
+        // Last: a reader that finds the id in the table sees a fully built
+        // schema (release store, see id_table.hh).
+        erlav_schema_table.publish(ret, schema);
     } catch (nlohmann::json::exception const& je) {
         return make_error_tuple(env, std::string("erlav_init: ") + je.what(), 101);
     } catch (std::exception const& e) {
@@ -339,6 +352,10 @@ static std::map<int, ProjectionEntry> erlav_projections_map;
 // (schema id, canonical resolved selection) -> projection id, so the same
 // spec compiled twice returns the same id instead of growing the registry.
 static std::map<std::pair<int, std::string>, int> erlav_projection_ids;
+// Lock-free mirror of erlav_projections_map (#129). Points at the map's
+// values: std::map nodes never move and entries are never erased once
+// registered.
+static IdTable<ProjectionEntry> erlav_projection_table;
 
 ERL_NIF_TERM
 erlav_projection_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]) {
@@ -378,6 +395,7 @@ erlav_projection_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]) {
                 throw;
             }
             proj.release(); // now owned by the registry
+            erlav_projection_table.publish(id, &erlav_projections_map.at(id));
         } catch (...) {
             return make_error_tuple(env, "erlav_projection: out of memory", 9991);
         }
@@ -395,7 +413,9 @@ erlav_decode_projected_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]) 
     }
 
     ProjectionEntry entry;
-    {
+    if (const auto* published = erlav_projection_table.find(proj_id)) {
+        entry = *published;
+    } else {
         std::shared_lock<std::shared_mutex> lock(erlav_schema_mutex);
         auto it = erlav_projections_map.find(proj_id);
         if (it == erlav_projections_map.end()) {
