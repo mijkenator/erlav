@@ -313,6 +313,7 @@ encodemap(SchemaItem* si,
             encode_long_fast(env, static_cast<int64_t>(sbin.size), target);
             target->insert(target->end(), sbin.data, sbin.data + sbin.size);
             if (encodeunion(si, env, &val, target) != 0) {
+                enif_map_iterator_destroy(env, &iter);
                 return 8;
             }
         } while (enif_map_iterator_next(env, &iter));
@@ -358,10 +359,12 @@ encodemap(SchemaItem* si,
                 int32_t i32 = 0;
                 if (st == 1) {
                     if (!enif_get_int64(env, val, &i64)) {
+                        enif_map_iterator_destroy(env, &iter);
                         return 8; // encode scalar failed
                     }
                 } else {
                     if (!enif_get_int(env, val, &i32)) {
+                        enif_map_iterator_destroy(env, &iter);
                         return 8; // encode scalar failed
                     }
                 }
@@ -395,7 +398,10 @@ encodemap(SchemaItem* si,
                 encode_long_fast(env, static_cast<int64_t>(sbin.size), target);
                 target->insert(target->end(), sbin.data, sbin.data + sbin.size);
                 // encode value
-                encodescalar(st, env, &val, target);
+                if (encodescalar(st, env, &val, target) != 0) {
+                    enif_map_iterator_destroy(env, &iter);
+                    return 8;
+                }
             } while (enif_map_iterator_next(env, &iter));
         }
     } else { // map of complex types
@@ -413,7 +419,10 @@ encodemap(SchemaItem* si,
             encode_long_fast(env, static_cast<int64_t>(sbin.size), target);
             target->insert(target->end(), sbin.data, sbin.data + sbin.size);
             // encode value
-            encodevalue(si->childItems[0], env, &val, target);
+            if (encodevalue(si->childItems[0], env, &val, target) != 0) {
+                enif_map_iterator_destroy(env, &iter);
+                return 8;
+            }
         } while (enif_map_iterator_next(env, &iter));
     }
 
@@ -712,7 +721,12 @@ encodearray(SchemaItem* si,
                     int typeindex = si->array_multi_type.at("array");
                     int child_idx = si->array_multi_type_child_index.at("array");
                     encode_int(env, typeindex, target);
-                    encodearray(si->childItems[child_idx], env, &elems[i], target);
+                    if (encodearray(si->childItems[child_idx],
+                                    env,
+                                    &elems[i],
+                                    target) != 0) {
+                        return 8;
+                    }
                 } else if (enif_is_map(env, elem)) {
                     // record or map union member
                     bool encoded_ok = false;
@@ -757,7 +771,10 @@ encodearray(SchemaItem* si,
         } else {
             // complex array
             for (size_t i = 0; i < len; i++) {
-                encodevalue(si->childItems[0], env, &elems[i], target);
+                if (encodevalue(si->childItems[0], env, &elems[i], target) !=
+                    0) {
+                    return 8;
+                }
             }
         }
         if (negative) {
