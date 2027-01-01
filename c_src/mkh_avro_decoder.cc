@@ -179,17 +179,22 @@ ERL_NIF_TERM  decode(ErlNifEnv* env, SchemaItem* si, uint8_t*& it, const DecodeC
         vals = heap_vals.data();
     }
     size_t n = 0;
+    // Write each field into its term-order slot so that
+    // enif_make_map_from_arrays gets sorted keys (#118). Empty for records
+    // too wide to be a flatmap: those keep schema order.
+    const uint32_t* slot =
+        si->decode_key_slot.empty() ? nullptr : si->decode_key_slot.data();
 
     for(SchemaItem* si_e : si->childItems){
         // A scalar-typed field with no resolvable scalar type, or an
         // unknown obj_type, has always been skipped (no key emitted).
-        if (si_e->obj_type == 0 && si_e->scalar_type < 0) continue;
-        if (si_e->obj_type < 0 || si_e->obj_type > 6) continue;
+        if (!si_e->is_decoded_field()) continue;
 
+        const size_t at = slot ? slot[n] : n;
         auto len = si_e->obj_name.length();
-        unsigned char* key_data = enif_make_new_binary(env, len, &keys[n]);
+        unsigned char* key_data = enif_make_new_binary(env, len, &keys[at]);
         memcpy(key_data, si_e->obj_name.data(), len);
-        vals[n] = decodevalue(env, si_e, it, ctx);
+        vals[at] = decodevalue(env, si_e, it, ctx);
         n++;
     }
 
@@ -968,10 +973,11 @@ ERL_NIF_TERM project(ErlNifEnv* env, SchemaItem* si, const Projection* proj, uin
             skipvalue(f, it, ctx);
             continue;
         }
+        const size_t at = proj->key_slot.empty() ? n : proj->key_slot[i];
         const auto len = f->obj_name.length();
-        unsigned char* key_data = enif_make_new_binary(env, len, &keys[n]);
+        unsigned char* key_data = enif_make_new_binary(env, len, &keys[at]);
         memcpy(key_data, f->obj_name.data(), len);
-        vals[n] = (w == Projection::WHOLE)
+        vals[at] = (w == Projection::WHOLE)
                       ? decodevalue(env, f, it, ctx)
                       : project_value(env, f, proj->sub[i], it, ctx);
         n++;

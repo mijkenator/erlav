@@ -6,6 +6,8 @@
 #include <string_view>
 #include <cstdint>
 #include <functional>
+#include <algorithm>
+#include <numeric>
 #include <iostream>
 #include <erl_nif.h>
 #include "include/json.hpp"
@@ -195,6 +197,57 @@ struct SchemaItem {
             }
             min_item_wire_size = 1 + value; // key: a string, at least its length byte
         }
+    }
+
+    // Same test decode() applies to each record field: a field with no
+    // resolvable type consumes no bytes and gets no key.
+    bool is_decoded_field() const {
+        if (obj_type == 0 && scalar_type < 0) return false;
+        if (obj_type < 0 || obj_type > 6) return false;
+        return true;
+    }
+
+    // enif_make_map_from_arrays sorts the keys of a small map (a flatmap, at
+    // most 32 keys) into term order on every call. Record field names are
+    // fixed per schema, so decode() writes each key/value straight into its
+    // term-order slot and the BEAM's sort gets already-sorted input (#118).
+    // Returns, for each name in emission order, its position in term order;
+    // empty when there are more than MAP_SMALL_MAP_LIMIT names (a hashmap,
+    // where input order does not matter). Binaries compare bytewise, which
+    // is what std::string's operator< does.
+    static constexpr size_t FLATMAP_MAX_KEYS = 32;
+    static std::vector<uint32_t>
+    term_order_slots(const std::vector<const std::string*>& names) {
+        std::vector<uint32_t> slots;
+        if (names.size() > FLATMAP_MAX_KEYS) return slots;
+        std::vector<uint32_t> order(names.size());
+        std::iota(order.begin(), order.end(), 0);
+        std::sort(order.begin(), order.end(), [&](uint32_t a, uint32_t b) {
+            return *names[a] < *names[b];
+        });
+        slots.resize(names.size());
+        for (uint32_t rank = 0; rank < order.size(); rank++) {
+            slots[order[rank]] = rank;
+        }
+        return slots;
+    }
+
+    // For a record: decode_key_slot[k] is the term-order slot of the k-th
+    // decoded field (fields failing is_decoded_field() are not counted).
+    // Empty for non-records and for records with more than 32 decoded
+    // fields. Filled once at schema-init time by compute_decode_key_slots().
+    std::vector<uint32_t> decode_key_slot;
+
+    void compute_decode_key_slots() {
+        for (auto* child : childItems) {
+            child->compute_decode_key_slots();
+        }
+        if (obj_type != 3) return;
+        std::vector<const std::string*> names;
+        for (auto* f : childItems) {
+            if (f->is_decoded_field()) names.push_back(&f->obj_name);
+        }
+        decode_key_slot = term_order_slots(names);
     }
 
     // When true, encodearray/encodemap (mkh_avro2.hh) write the Avro

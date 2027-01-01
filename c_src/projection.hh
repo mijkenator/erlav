@@ -39,6 +39,10 @@ struct Projection {
     // is an array element (the next element follows). False lets decoding stop
     // right after the last selected field (early exit).
     bool tail_needed = false;
+    // Indexed like `want`: the term-order slot of each selected field's key in
+    // the result map (see SchemaItem::term_order_slots, #118). Empty when more
+    // than 32 fields are selected.
+    std::vector<uint32_t> key_slot;
 
     Projection() = default;
     Projection(const Projection&) = delete;
@@ -52,9 +56,7 @@ struct Projection {
 // type consumes no bytes and gets no key. Skipping and projecting must agree
 // with it exactly or the cursor drifts.
 inline bool field_is_decoded(const SchemaItem* f) {
-    if (f->obj_type == 0 && f->scalar_type < 0) return false;
-    if (f->obj_type < 0 || f->obj_type > 6) return false;
-    return true;
+    return f->is_decoded_field();
 }
 
 // Compiles `spec` (a list of <<"field">> | {<<"field">>, SubSpec}) against the
