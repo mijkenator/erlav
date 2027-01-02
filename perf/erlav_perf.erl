@@ -31,85 +31,19 @@
 ]).
 
 erlav_perf_tst(Num) ->
-    {ok, SchemaJSON1} = file:read_file("test/opnrtb_test1.avsc"),
-    Encoder  = avro:make_simple_encoder(SchemaJSON1, []),
-    _Decoder  = avro:make_simple_decoder(SchemaJSON1, []),
-    SchemaId1 = erlav_nif:erlav_init(<<"test/opnrtb_test1.avsc">>),
-    L = lists:seq(1, Num),
-    {ok, [Term1]} = file:consult("test/opnrtb_perf.data"),
-
-    io:format("Started ..... ~n", []),
-
-    T1 = erlang:system_time(microsecond),
-    lists:foreach(fun(_) ->
-        iolist_to_binary(Encoder(Term1))
-    end, L),
-    Total1 = erlang:system_time(microsecond) - T1,
-    io:format("Erlavro encoding time: ~p microseconds ~n", [T1]),
-
-
-    T3 = erlang:system_time(microsecond),
-    lists:foreach(fun(_) ->
-        erlav_nif:erlav_encode(SchemaId1, Term1)
-    end, L),
-    Total3 = erlang:system_time(microsecond) - T3,
-    io:format("Erlav2 encoding time: ~p microseconds ~n", [T3]),
-
-    {Total1/Num, Total3/Num}.
+    %% Same record Num times, so the per-op cost excludes input variation.
+    {ok, [Term]} = file:consult("test/opnrtb_perf.data"),
+    {true, E, L} = openrtb_bench:bench_terms("test/opnrtb_test1.avsc",
+                                             lists:duplicate(Num, Term), []),
+    {E, L}.
 
 erlav_perf_tst2(Num, _, _) -> erlav_perf_tst2(Num).
 erlav_perf_tst2(Num) ->
-    {ok, SchemaJSON1} = file:read_file("test/opnrtb_test1.avsc"),
-    Encoder  = avro:make_simple_encoder(SchemaJSON1, []),
-    _Decoder  = avro:make_simple_decoder(SchemaJSON1, []),
-    SchemaId1 = erlav_nif:erlav_init(<<"test/opnrtb_test1.avsc">>),
-    {ok, [Term1]} = file:consult("test/opnrtb_perf.data"),
-    Terms = [ randomize(Term1) || _ <- lists:seq(1, Num)],
-
-    io:format("Started ..... ~n", []),
-
-    T1 = erlang:system_time(microsecond),
-    lists:foreach(fun(Term1r) ->
-        iolist_to_binary(Encoder(Term1r))
-                  end, Terms),
-    Total1 = erlang:system_time(microsecond) - T1,
-    io:format("Erlavro encoding time: ~p microseconds ~n", [T1]),
-
-    T3 = erlang:system_time(microsecond),
-    lists:foreach(fun(Term1r) ->
-        erlav_nif:erlav_encode(SchemaId1, Term1r)
-                  end, Terms),
-    Total3 = erlang:system_time(microsecond) - T3,
-    io:format("Erlav2 encoding time: ~p microseconds ~n", [T3]),
-    
-    {true, Total1/Num, Total3/Num}.
+    openrtb_bench:bench("test/opnrtb_test1.avsc", "test/opnrtb_perf.data", Num, []).
 
 erlav_perf_tst3(Num, _, _) -> erlav_perf_tst3(Num).
 erlav_perf_tst3(Num) ->
-    {ok, SchemaJSON1} = file:read_file("test/opnrtb.avsc"),
-    Encoder  = avro:make_simple_encoder(SchemaJSON1, []),
-    _Decoder  = avro:make_simple_decoder(SchemaJSON1, []),
-    SchemaId1 = erlav_nif:erlav_init(<<"test/opnrtb.avsc">>),
-    {ok, [Term1]} = file:consult("test/field_test.data"),
-    Terms = [ randomize(Term1) || _ <- lists:seq(1, Num)],
-
-    io:format("Started ..... ~n", []),
-
-    T1 = erlang:system_time(microsecond),
-    lists:foreach(fun(Term1r) ->
-        iolist_to_binary(Encoder(Term1r))
-                  end, Terms),
-    Total1 = erlang:system_time(microsecond) - T1,
-    io:format("Erlavro encoding time: ~p microseconds ~n", [T1]),
-
-    T3 = erlang:system_time(microsecond),
-    lists:foreach(fun(Term1r) ->
-        erlav_nif:erlav_encode(SchemaId1, Term1r)
-                  end, Terms),
-    Total3 = erlang:system_time(microsecond) - T3,
-    io:format("Erlav2 encoding time: ~p microseconds ~n", [T3]),
-    
-    {true, Total1/Num, Total3/Num}.
+    openrtb_bench:bench("test/opnrtb.avsc", "test/field_test.data", Num, []).
 
 randomize(Map) when is_map(Map) ->
     maps:filtermap(fun

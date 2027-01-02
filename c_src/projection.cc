@@ -142,6 +142,22 @@ static Projection* compile_record(ErlNifEnv* env, SchemaItem* rec, ERL_NIF_TERM 
     if (!enif_is_empty_list(env, list)) {
         spec_error("spec must be a proper list", SPEC_NOT_LIST);
     }
+    // Slots for the keys project() emits, in the order it emits them.
+    std::vector<const std::string*> names;
+    std::vector<size_t> emitted;
+    for (size_t i = 0; i < p->scan_end; i++) {
+        if (p->want[i] != Projection::SKIP && field_is_decoded(rec->childItems[i])) {
+            names.push_back(&rec->childItems[i]->obj_name);
+            emitted.push_back(i);
+        }
+    }
+    auto slots = SchemaItem::term_order_slots(names);
+    if (!slots.empty()) {
+        p->key_slot.assign(rec->childItems.size(), 0);
+        for (size_t k = 0; k < emitted.size(); k++) {
+            p->key_slot[emitted[k]] = slots[k];
+        }
+    }
     return p.release();
 }
 

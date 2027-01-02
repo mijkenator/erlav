@@ -50,11 +50,26 @@ else ifeq ($(PGO_PHASE), use)
 	endif
 endif
 
+# Compiler and linker flags come in three groups, passed in this order:
+#
+#   ERLAV_CFLAGS / ERLAV_CXXFLAGS      erlav's defaults (-O3 ...)
+#   CFLAGS / CXXFLAGS / LDFLAGS        whatever the environment or the make
+#                                      command line sets
+#   ERLAV_*_REQUIRED                   what the build cannot work without
+#                                      (-std, -fPIC, ERTS includes, LTO, the
+#                                      macOS undefined-symbol link flags ...)
+#
+# The user's flags therefore add to erlav's instead of replacing them: these
+# used to be `CXXFLAGS ?= -O3 ...`, so any CXXFLAGS already in the environment
+# silently dropped -O3 (an unoptimised NIF, ~10x slower) and any LDFLAGS on
+# macOS dropped -undefined dynamic_lookup (link failure) -- see #133. They
+# still come after the defaults, so an explicit -O0/-O2 wins (the last -O
+# counts); ci/cpp_coverage.sh relies on that.
 UNAME_SYS := $(shell uname -s)
 ifeq ($(UNAME_SYS), Darwin)
 	CC ?= cc
-	CFLAGS ?= -O3 -std=c99 -finline-functions -funroll-loops -Wall -Wmissing-prototypes
-	CXXFLAGS ?= -O3 -finline-functions -funroll-loops -Wall -fpermissive
+	ERLAV_CFLAGS = -O3 -std=c99 -finline-functions -funroll-loops -Wall -Wmissing-prototypes
+	ERLAV_CXXFLAGS = -O3 -finline-functions -funroll-loops -Wall -fpermissive
 	# dynamic_lookup, not suppress: same "resolve these undefined symbols at
 	# runtime, not link time" contract (the NIF .so is loaded into beam.smp,
 	# which provides the erl_interface/erts symbols it needs) -- but
@@ -68,15 +83,15 @@ ifeq ($(UNAME_SYS), Darwin)
 	# not applicable here since -flat_namespace precludes chained fixups,
 	# but flagging in case a future flag change (e.g. dropping
 	# -flat_namespace) reintroduces that combination.
-	LDFLAGS ?= -flat_namespace -undefined dynamic_lookup
+	ERLAV_LDFLAGS_REQUIRED = -flat_namespace -undefined dynamic_lookup
 else ifeq ($(UNAME_SYS), FreeBSD)
 	CC ?= cc
-	CFLAGS ?= -O3 -std=c99 -finline-functions -funroll-loops -Wall -Wmissing-prototypes
-	CXXFLAGS ?= -O3 -finline-functions -funroll-loops -Wall
+	ERLAV_CFLAGS = -O3 -std=c99 -finline-functions -funroll-loops -Wall -Wmissing-prototypes
+	ERLAV_CXXFLAGS = -O3 -finline-functions -funroll-loops -Wall
 else ifeq ($(UNAME_SYS), Linux)
 	CC ?= gcc
-	CFLAGS ?= -O3 -std=c99 -finline-functions -funroll-loops -Wall -Wmissing-prototypes
-	CXXFLAGS ?= -O3 -finline-functions -funroll-loops -Wall
+	ERLAV_CFLAGS = -O3 -std=c99 -finline-functions -funroll-loops -Wall -Wmissing-prototypes
+	ERLAV_CXXFLAGS = -O3 -finline-functions -funroll-loops -Wall
 endif
 # C++20 is only used when the toolchain supports unordered_map heterogeneous
 # lookup (GCC >= 11, libc++ >= 16 -- see #25 and schema_item.hh); otherwise
@@ -84,7 +99,7 @@ endif
 # CXX_STD=c++17 (or c++20) to skip the probe.
 CXX20_PROBE_SRC = \#include <unordered_map>\n\#include <string_view>\n\#if !defined(__cpp_lib_generic_unordered_lookup) || __cpp_lib_generic_unordered_lookup < 201811L\n\#error no heterogeneous unordered lookup\n\#endif\nint main() { return 0; }\n
 CXX_STD ?= $(shell printf '$(CXX20_PROBE_SRC)' | $(CXX) -std=c++20 -x c++ -fsyntax-only - >/dev/null 2>&1 && echo c++20 || echo c++17)
-CXXFLAGS += -std=$(CXX_STD)
+ERLAV_CXXFLAGS_REQUIRED += -std=$(CXX_STD)
 
 # -flto lets the linker inline across translation units (e.g. decode_scalar/
 # decodeLong into the decode/decode_array hot loops in mkh_avro_decoder.cc).
@@ -102,13 +117,13 @@ CXXFLAGS += -std=$(CXX_STD)
 # -ffunction-sections/-fdata-sections + --gc-sections (Linux)/-dead_strip
 # (Darwin) let the linker drop any unreferenced code/data at section
 # granularity.
-CFLAGS += $(LTOFLAGS) -DNDEBUG $(ARCHFLAGS) -fvisibility=hidden \
+ERLAV_CFLAGS_REQUIRED += $(LTOFLAGS) -DNDEBUG $(ARCHFLAGS) -fvisibility=hidden \
 	-ffunction-sections -fdata-sections $(PGOFLAGS)
-CXXFLAGS += $(LTOFLAGS) -DNDEBUG $(ARCHFLAGS) -fvisibility=hidden \
+ERLAV_CXXFLAGS_REQUIRED += $(LTOFLAGS) -DNDEBUG $(ARCHFLAGS) -fvisibility=hidden \
 	-fvisibility-inlines-hidden -ffunction-sections -fdata-sections $(PGOFLAGS)
 
-CFLAGS += -fPIC -I $(ERTS_INCLUDE_DIR) -I $(ERL_INTERFACE_INCLUDE_DIR)
-CXXFLAGS += -fPIC -I $(ERTS_INCLUDE_DIR) -I $(ERL_INTERFACE_INCLUDE_DIR)
+ERLAV_CFLAGS_REQUIRED += -fPIC -I $(ERTS_INCLUDE_DIR) -I $(ERL_INTERFACE_INCLUDE_DIR)
+ERLAV_CXXFLAGS_REQUIRED += -fPIC -I $(ERTS_INCLUDE_DIR) -I $(ERL_INTERFACE_INCLUDE_DIR)
 
 # Header dependency tracking. Most of the NIF lives in headers
 # (mkh_avro2.hh, schema_item.hh, mkh_avro_decoder.hh, include/json.hpp), but
@@ -118,16 +133,16 @@ CXXFLAGS += -fPIC -I $(ERTS_INCLUDE_DIR) -I $(ERL_INTERFACE_INCLUDE_DIR)
 # foo.d (a make rule listing the headers foo.o included, system headers
 # excluded); -MP adds a phony target per header so deleting or renaming one
 # doesn't break the build. The .d files are pulled in below.
-CFLAGS += -MMD -MP
-CXXFLAGS += -MMD -MP
+ERLAV_CFLAGS_REQUIRED += -MMD -MP
+ERLAV_CXXFLAGS_REQUIRED += -MMD -MP
 
 LDLIBS += -L $(ERL_INTERFACE_LIB_DIR) -lei
-LDFLAGS += -shared $(LTOFLAGS) $(PGOFLAGS)
+ERLAV_LDFLAGS_REQUIRED += -shared $(LTOFLAGS) $(PGOFLAGS)
 
 ifeq ($(UNAME_SYS), Darwin)
-	LDFLAGS += -Wl,-dead_strip
+	ERLAV_LDFLAGS_REQUIRED += -Wl,-dead_strip
 else
-	LDFLAGS += -Wl,--gc-sections
+	ERLAV_LDFLAGS_REQUIRED += -Wl,--gc-sections
 endif
 
 # Verbosity.
@@ -144,12 +159,12 @@ link_verbose = $(link_verbose_$(V))
 SOURCES := $(shell find $(C_SRC_DIR) -type f \( -name "*.c" -o -name "*.C" -o -name "*.cc" -o -name "*.cpp" \))
 OBJECTS = $(addsuffix .o, $(basename $(SOURCES)))
 
-COMPILE_C = $(c_verbose) $(CC) $(CFLAGS) $(CPPFLAGS) -c
-COMPILE_CPP = $(cpp_verbose) $(CXX) $(CXXFLAGS) $(CPPFLAGS) -c
+COMPILE_C = $(c_verbose) $(CC) $(ERLAV_CFLAGS) $(CFLAGS) $(ERLAV_CFLAGS_REQUIRED) $(CPPFLAGS) -c
+COMPILE_CPP = $(cpp_verbose) $(CXX) $(ERLAV_CXXFLAGS) $(CXXFLAGS) $(ERLAV_CXXFLAGS_REQUIRED) $(CPPFLAGS) -c
 
 $(C_SRC_OUTPUT): $(OBJECTS)
 	@mkdir -p $(BASEDIR)/priv/
-	$(link_verbose) $(CC) $(OBJECTS) $(LDFLAGS) $(LDLIBS) -o $(C_SRC_OUTPUT)
+	$(link_verbose) $(CC) $(OBJECTS) $(LDFLAGS) $(ERLAV_LDFLAGS_REQUIRED) $(LDLIBS) -o $(C_SRC_OUTPUT)
 
 %.o: %.c
 	$(COMPILE_C) $(OUTPUT_OPTION) $<
