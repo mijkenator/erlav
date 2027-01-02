@@ -266,6 +266,14 @@ struct SchemaItem {
     // for as long as any decoded value is held.
     bool decode_sub_binaries = false;
 
+    // Set on the root SchemaItem by erlav_init/2 with the
+    // `decode_chunked_strings` option (#117). When true (and
+    // decode_sub_binaries is not), erlav_decode_fast/2 copies long
+    // strings/bytes into chunk binaries shared within one decode call and
+    // returns sub-binaries of those. Default off: a kept string pins its
+    // chunk (up to 64 KiB) instead of only its own bytes.
+    bool decode_chunked_strings = false;
+
     // Zero selects the reusable vector; otherwise this is the initial
     // capacity of the request-owned binary output buffer, in bytes.
     size_t encoder_binary_capacity = 0;

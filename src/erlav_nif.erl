@@ -80,7 +80,8 @@ erlav_projection(_SchemaId, _Spec) ->
 %% exactly the selected keys, equal to selecting them from erlav_decode_fast/2's
 %% result. Bytes after the last selected field are not validated, so a corrupt
 %% tail that a full decode rejects can still decode successfully here. Strings
-%% are always copied, even if the schema was initialised with decode_sub_binaries.
+%% are always copied, even if the schema was initialised with decode_sub_binaries
+%% or decode_chunked_strings.
 -spec erlav_decode_projected(ProjId :: integer(), Bin :: binary()) ->
     map() | {error, string(), integer()}.
 erlav_decode_projected(_ProjId, _Bin) ->
